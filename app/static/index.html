@@ -115,6 +115,25 @@
   .ctrl-row label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
   .ctrl-row select { border: 1px solid #cbd5e1; border-radius: 5px; padding: 2px 5px; font-size: 11px; background: #fff; color: #334155; max-width: 165px; }
   .mini-btn { padding: 3px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #334155; font-size: 11px; font-weight: 600; cursor: pointer; }
+  .mini-btn.active { background: var(--cobalt); color: #fff; border-color: var(--cobalt); }
+  .proxy-panel { display: none; padding: 10px 12px; background: #f8fafc; border-bottom: 1px solid #cbd5e1; font-size: 11.5px; color: #1e293b; }
+  .proxy-panel.open { display: block; }
+  .pm-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; gap: 6px; }
+  .pm-eff { font-size: 10.5px; color: #0f766e; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 2px 7px; border-radius: 999px; max-width: 215px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pm-modes { display: flex; gap: 4px; margin-bottom: 8px; }
+  .pm-mbtn { flex: 1; padding: 5px 6px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #475569; font-size: 11px; font-weight: 600; cursor: pointer; }
+  .pm-mbtn.on { background: var(--cobalt); color: #fff; border-color: var(--cobalt); }
+  .pm-grid { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+  .pm-row { display: flex; flex-direction: column; gap: 2px; }
+  .pm-row label { font-size: 10.5px; font-weight: 600; color: #475569; }
+  .pm-row input { width: 100%; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: var(--mono); font-size: 11px; background: #fff; color: #0f172a; outline: none; }
+  .pm-row input:focus { border-color: var(--cobalt); box-shadow: 0 0 0 2px rgba(29,78,216,.12); }
+  .pm-sys { padding: 6px 8px; border-radius: 6px; background: #f1f5f9; border: 1px solid #e2e8f0; font-family: var(--mono); font-size: 10.5px; color: #475569; margin-bottom: 8px; line-height: 1.45; word-break: break-all; }
+  .pm-acts { display: flex; gap: 6px; }
+  .pm-res { margin-top: 7px; padding: 5px 8px; border-radius: 6px; font-size: 11px; line-height: 1.4; display: none; }
+  .pm-res.ok { display: block; background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+  .pm-res.err { display: block; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+  .pm-res.info { display: block; background: #eff4ff; color: #1e40af; border: 1px solid #bfdbfe; }
 </style>
 </head>
 <body>
@@ -167,7 +186,36 @@
     </section>
     <div class="resizer" id="resizer-2"></div>
     <section class="pane" id="pane-agy">
-      <div class="pane-head"><span>✦ ACP Copilot</span><button class="mini-btn" id="btn-new-sess">+ New</button></div>
+      <div class="pane-head">
+        <span>✦ ACP Copilot</span>
+        <div style="display:flex;gap:5px;">
+          <button class="mini-btn" id="btn-proxy" title="Outbound Proxy Settings">🌐 Proxy</button>
+          <button class="mini-btn" id="btn-new-sess">+ New</button>
+        </div>
+      </div>
+      <div class="proxy-panel" id="proxy-panel">
+        <div class="pm-head">
+          <span style="font-weight:700;">🌐 ACP Outbound Proxy</span>
+          <span class="pm-eff" id="pm-eff">System</span>
+        </div>
+        <div class="pm-modes" id="pm-modes">
+          <button class="pm-mbtn on" data-mode="system" type="button">System Env</button>
+          <button class="pm-mbtn" data-mode="custom" type="button">Custom</button>
+          <button class="pm-mbtn" data-mode="direct" type="button">Direct</button>
+        </div>
+        <div class="pm-sys" id="pm-sys">Inherits shell / .env HTTP_PROXY &amp; HTTPS_PROXY.</div>
+        <div class="pm-grid" id="pm-fields" style="display:none;">
+          <div class="pm-row"><label>HTTP_PROXY</label><input id="pm-http" type="text" placeholder="http://127.0.0.1:7890 or http://user:pass@host:port" autocomplete="off" /></div>
+          <div class="pm-row"><label>HTTPS_PROXY <span style="font-weight:400;color:#94a3b8;">(defaults to HTTP_PROXY)</span></label><input id="pm-https" type="text" placeholder="Optional — leave blank to reuse HTTP_PROXY" autocomplete="off" /></div>
+          <div class="pm-row"><label>ALL_PROXY <span style="font-weight:400;color:#94a3b8;">(optional, supports socks5h://)</span></label><input id="pm-all" type="text" placeholder="socks5h://127.0.0.1:7891" autocomplete="off" /></div>
+          <div class="pm-row"><label>NO_PROXY</label><input id="pm-no" type="text" placeholder="localhost,127.0.0.1,::1" autocomplete="off" /></div>
+        </div>
+        <div class="pm-acts">
+          <button class="mini-btn" id="pm-test" type="button" style="padding:6px 10px;">🔌 Test</button>
+          <button class="btn-one" id="pm-save" type="button">💾 Save &amp; Reload ACP</button>
+        </div>
+        <div class="pm-res" id="pm-res"></div>
+      </div>
       <div class="sess-bar"><span>📜 History</span><select class="sess-sel" id="sess-sel"><option value="">Current session</option></select></div>
       <div class="agy-bar"><span class="ctx-pill" id="ctx-pill">📄 Full document</span><span class="pane-sub">ACP v1 stdio</span></div>
       <div class="presets">
@@ -202,6 +250,37 @@
   const liveBanner = $("live-banner"), liveBannerTxt = $("live-banner-txt"), msgsBox = $("msgs");
   const agyPrompt = $("agy-prompt"), agySend = $("agy-send"), acpBadge = $("acp-badge"), modelSel = $("model-sel"), sessSel = $("sess-sel");
   const ctxPill = $("ctx-pill"), chkAutoApply = $("chk-auto-apply"), chkAutoOL = $("chk-auto-ol");
+  const btnProxy = $("btn-proxy"), proxyPanel = $("proxy-panel"), pmEff = $("pm-eff"), pmSys = $("pm-sys"), pmFields = $("pm-fields");
+  const pmHttp = $("pm-http"), pmHttps = $("pm-https"), pmAll = $("pm-all"), pmNo = $("pm-no"), pmTestBtn = $("pm-test"), pmSaveBtn = $("pm-save"), pmRes = $("pm-res");
+  let proxyMode = "system";
+
+  function setProxyModeUI(mode) {
+    proxyMode = mode || "system";
+    proxyPanel.querySelectorAll(".pm-mbtn").forEach((b) => b.classList.toggle("on", b.getAttribute("data-mode") === proxyMode));
+    pmFields.style.display = proxyMode === "custom" ? "flex" : "none";
+    pmSys.style.display = proxyMode === "custom" ? "none" : "block";
+    if (proxyMode === "direct") pmSys.textContent = "Direct mode: strips HTTP_PROXY / HTTPS_PROXY / ALL_PROXY from the ACP agent.";
+  }
+
+  function applyProxyState(p) {
+    if (!p) return;
+    pmEff.textContent = p.effective || p.mode || "System";
+    pmEff.title = p.effective || "";
+    btnProxy.title = `Proxy: ${p.effective || p.mode}`;
+    pmHttp.value = p.http_proxy || "";
+    pmHttps.value = p.https_proxy || "";
+    pmAll.value = p.all_proxy || "";
+    pmNo.value = p.no_proxy || "localhost,127.0.0.1,::1";
+    setProxyModeUI(p.mode || "system");
+    if (p.mode === "system") {
+      const se = p.system_env || {};
+      const parts = [se.http_proxy ? `HTTP=${se.http_proxy}` : "", se.https_proxy ? `HTTPS=${se.https_proxy}` : "", se.all_proxy ? `ALL=${se.all_proxy}` : ""].filter(Boolean);
+      pmSys.textContent = parts.length ? `Inherited env: ${parts.join(" · ")}` : "Inherited env: (none — direct connection)";
+    }
+  }
+
+  const readProxyForm = () => ({ mode: proxyMode, http_proxy: pmHttp.value.trim(), https_proxy: pmHttps.value.trim(), all_proxy: pmAll.value.trim(), no_proxy: pmNo.value.trim() });
+  const showProxyMsg = (cls, txt) => { pmRes.className = "pm-res " + cls; pmRes.textContent = txt; };
 
   let ws = null, wsReady = false, currentSessionId = null, lastSnapshot = null, isAnimating = false, animState = null, liveTurn = null;
   const escHtml = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -344,8 +423,20 @@
       const d = JSON.parse(ev.data);
       if (d.type === "ready" || d.type === "session_reset" || d.type === "session_switched") {
         wsReady = true; acpBadge.textContent = "ACP v1 Live";
+        if (d.proxy) applyProxyState(d.proxy);
         if (Array.isArray(d.availableModels) && d.availableModels.length) modelSel.innerHTML = d.availableModels.map((m) => `<option value="${escHtml(m.modelId)}" ${m.modelId === d.currentModelId ? "selected" : ""}>${escHtml(m.name || m.modelId)}</option>`).join("");
         updateSessions(d.sessions, d.sessionId); renderHistory(d.messages || []);
+      } else if (d.type === "proxy_state") {
+        applyProxyState(d.proxy);
+      } else if (d.type === "proxy_test_result") {
+        pmTestBtn.disabled = false; pmTestBtn.textContent = "🔌 Test";
+        showProxyMsg(d.ok ? "ok" : "err", (d.ok ? "✅ " : "❌ ") + (d.detail || "Test completed"));
+      } else if (d.type === "proxy_updated") {
+        pmSaveBtn.disabled = false; pmSaveBtn.textContent = "💾 Save & Reload ACP";
+        if (d.proxy) applyProxyState(d.proxy);
+        if (Array.isArray(d.availableModels) && d.availableModels.length) modelSel.innerHTML = d.availableModels.map((m) => `<option value="${escHtml(m.modelId)}" ${m.modelId === d.currentModelId ? "selected" : ""}>${escHtml(m.name || m.modelId)}</option>`).join("");
+        if (d.ok !== false && !d.error) { wsReady = true; acpBadge.textContent = "ACP v1 Live"; showProxyMsg("ok", `✅ Saved (${d.proxy ? d.proxy.effective : "OK"}) & reloaded ACP agent.`); }
+        else showProxyMsg("err", `⚠️ Saved, but ACP reload error: ${d.error}`);
       } else if (d.type === "disk_updated" && !isAnimating && d.content !== texInput.value) {
         texInput.value = d.content; animState = null; renderEditor(); pdfFrame.src = `/api/pdf?t=${d.pdf_ts}#navpanes=0`;
         addMsg("system", "📥 Reloaded external disk changes.");
@@ -387,6 +478,35 @@
   $("btn-compile").addEventListener("click", saveAndCompile);
   $("btn-sync-ol").addEventListener("click", () => syncToOverleaf(false));
   $("btn-new-sess").addEventListener("click", () => wsReady && ws.send(JSON.stringify({ action: "new_session" })));
+  btnProxy.addEventListener("click", async () => {
+    const open = !proxyPanel.classList.contains("open");
+    proxyPanel.classList.toggle("open", open);
+    btnProxy.classList.toggle("active", open);
+    if (open) {
+      if (wsReady) ws.send(JSON.stringify({ action: "get_proxy" }));
+      else { const r = await fetch("/api/proxy"); if (r.ok) { const j = await r.json(); applyProxyState(j.proxy); } }
+    }
+  });
+  proxyPanel.querySelectorAll(".pm-mbtn").forEach((b) => b.addEventListener("click", () => { setProxyModeUI(b.getAttribute("data-mode")); pmRes.className = "pm-res"; }));
+  pmTestBtn.addEventListener("click", async () => {
+    pmTestBtn.disabled = true; pmTestBtn.textContent = "⏳ Testing..."; showProxyMsg("info", "Testing proxy connectivity...");
+    if (wsReady) ws.send(JSON.stringify({ action: "test_proxy", config: readProxyForm() }));
+    else {
+      const r = await fetch("/api/proxy/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ config: readProxyForm() }) });
+      const d = await r.json(); pmTestBtn.disabled = false; pmTestBtn.textContent = "🔌 Test";
+      showProxyMsg(d.ok ? "ok" : "err", (d.ok ? "✅ " : "❌ ") + (d.detail || "Test completed"));
+    }
+  });
+  pmSaveBtn.addEventListener("click", async () => {
+    pmSaveBtn.disabled = true; pmSaveBtn.textContent = "⏳ Reloading ACP..."; showProxyMsg("info", "Saving proxy settings & restarting ACP agent...");
+    if (wsReady) ws.send(JSON.stringify({ action: "set_proxy", config: readProxyForm() }));
+    else {
+      const r = await fetch("/api/proxy", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(readProxyForm()) });
+      const d = await r.json(); pmSaveBtn.disabled = false; pmSaveBtn.textContent = "💾 Save & Reload ACP";
+      if (d.proxy) applyProxyState(d.proxy);
+      showProxyMsg(d.ok && !d.error ? "ok" : "err", d.ok && !d.error ? `✅ Saved (${d.proxy.effective}) & reloaded ACP.` : `❌ ${d.error || "Failed"}`);
+    }
+  });
   sessSel.addEventListener("change", () => { if (wsReady && sessSel.value && sessSel.value !== currentSessionId) ws.send(JSON.stringify({ action: "switch_session", sessionId: sessSel.value })); });
   $("btn-undo").addEventListener("click", async () => { if (!lastSnapshot) return; texInput.value = lastSnapshot; lastSnapshot = null; animState = null; renderEditor(); await saveAndCompile(); addMsg("system", "↩ Restored snapshot."); });
   document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => { agyPrompt.value = c.getAttribute("data-p"); sendPrompt(); }));

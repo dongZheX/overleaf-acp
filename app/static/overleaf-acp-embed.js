@@ -61,6 +61,25 @@
 .acp-badge.off { background:rgba(245,158,11,.2); color:#fcd34d; border-color:rgba(245,158,11,.4); }
 .acp-ibtn { background:rgba(255,255,255,.12); color:#e2e8f0; border:none; border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; }
 .acp-ibtn:hover { background:rgba(255,255,255,.24); color:#fff; }
+.acp-ibtn.active { background:#1d4ed8; color:#fff; }
+.acp-proxy-panel { display:none; padding:10px 12px; background:#f8fafc; border-bottom:1px solid #cbd5e1; font-size:11.5px; color:#1e293b; }
+.acp-proxy-panel.open { display:block; }
+.acp-pm-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:7px; gap:6px; }
+.acp-pm-eff { font-size:10.5px; color:#0f766e; background:#ecfdf5; border:1px solid #a7f3d0; padding:2px 7px; border-radius:999px; max-width:255px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.acp-pm-modes { display:flex; gap:4px; margin-bottom:8px; }
+.acp-pm-mbtn { flex:1; padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#475569; font-size:11px; font-weight:600; cursor:pointer; }
+.acp-pm-mbtn.on { background:#1d4ed8; color:#fff; border-color:#1d4ed8; }
+.acp-pm-grid { display:flex; flex-direction:column; gap:6px; margin-bottom:8px; }
+.acp-pm-row { display:flex; flex-direction:column; gap:2px; }
+.acp-pm-row label { font-size:10.5px; font-weight:600; color:#475569; }
+.acp-pm-row input { width:100%; box-sizing:border-box; padding:5px 8px; border:1px solid #cbd5e1; border-radius:6px; font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:11px; background:#fff; color:#0f172a; outline:none; }
+.acp-pm-row input:focus { border-color:#1d4ed8; box-shadow:0 0 0 2px rgba(29,78,216,.12); }
+.acp-pm-sys { padding:6px 8px; border-radius:6px; background:#f1f5f9; border:1px solid #e2e8f0; font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10.5px; color:#475569; margin-bottom:8px; line-height:1.45; word-break:break-all; }
+.acp-pm-acts { display:flex; gap:6px; }
+.acp-pm-res { margin-top:7px; padding:5px 8px; border-radius:6px; font-size:11px; line-height:1.4; display:none; }
+.acp-pm-res.ok { display:block; background:#dcfce7; color:#166534; border:1px solid #86efac; }
+.acp-pm-res.err { display:block; background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; }
+.acp-pm-res.info { display:block; background:#eff4ff; color:#1e40af; border:1px solid #bfdbfe; }
 .acp-sbar { display:flex; align-items:center; gap:6px; padding:6px 12px; background:#ebe6dc; border-bottom:1px solid #dcd6ca; font-size:11px; }
 .acp-ssel { flex:1; min-width:0; border:1px solid #cbd5e1; border-radius:6px; padding:3px 7px; font-size:11.5px; background:#fff; color:#1e293b; font-weight:500; }
 .acp-bar { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 12px; background:#f4f1ea; border-bottom:1px solid #e2ddd3; font-size:11px; }
@@ -323,10 +342,34 @@
     <div class="acp-h">
       <div class="acp-hl"><span class="acp-title">Overleaf ACP Copilot</span><span class="acp-badge off" id="acp-badge">Connecting...</span></div>
       <div style="display:flex;gap:5px;">
+        <button class="acp-ibtn" id="acp-proxy-btn" title="Outbound Proxy Settings">🌐 Proxy</button>
         <button class="acp-ibtn" id="acp-new" title="New session (archives history)">+ New</button>
         <button class="acp-ibtn" id="acp-undo" title="Undo last animated edit">↩ Undo</button>
         <button class="acp-ibtn" id="acp-close">✕</button>
       </div>
+    </div>
+    <div class="acp-proxy-panel" id="acp-proxy-panel">
+      <div class="acp-pm-head">
+        <span style="font-weight:700;">🌐 ACP Outbound Proxy</span>
+        <span class="acp-pm-eff" id="acp-pm-eff">System</span>
+      </div>
+      <div class="acp-pm-modes" id="acp-pm-modes">
+        <button class="acp-pm-mbtn on" data-mode="system" type="button">System Env</button>
+        <button class="acp-pm-mbtn" data-mode="custom" type="button">Custom</button>
+        <button class="acp-pm-mbtn" data-mode="direct" type="button">Direct</button>
+      </div>
+      <div class="acp-pm-sys" id="acp-pm-sys">Inherits shell / .env HTTP_PROXY &amp; HTTPS_PROXY.</div>
+      <div class="acp-pm-grid" id="acp-pm-fields" style="display:none;">
+        <div class="acp-pm-row"><label>HTTP_PROXY</label><input id="acp-pm-http" type="text" placeholder="http://127.0.0.1:7890 or http://user:pass@host:port" autocomplete="off" /></div>
+        <div class="acp-pm-row"><label>HTTPS_PROXY <span style="font-weight:400;color:#94a3b8;">(defaults to HTTP_PROXY)</span></label><input id="acp-pm-https" type="text" placeholder="Optional — leave blank to reuse HTTP_PROXY" autocomplete="off" /></div>
+        <div class="acp-pm-row"><label>ALL_PROXY <span style="font-weight:400;color:#94a3b8;">(optional, supports socks5h://)</span></label><input id="acp-pm-all" type="text" placeholder="socks5h://127.0.0.1:7891" autocomplete="off" /></div>
+        <div class="acp-pm-row"><label>NO_PROXY</label><input id="acp-pm-no" type="text" placeholder="localhost,127.0.0.1,::1" autocomplete="off" /></div>
+      </div>
+      <div class="acp-pm-acts">
+        <button class="acp-mbtn" id="acp-pm-test" type="button" style="flex:0 0 auto;padding:6px 10px;">🔌 Test</button>
+        <button class="acp-bone" id="acp-pm-save" type="button">💾 Save &amp; Reload ACP</button>
+      </div>
+      <div class="acp-pm-res" id="acp-pm-res"></div>
     </div>
     <div class="acp-sbar"><span>📜 History</span><select class="acp-ssel" id="acp-ssel"><option value="">Current session</option></select></div>
     <div class="acp-bar">
@@ -367,6 +410,59 @@
   const sessSel = drawer.querySelector("#acp-ssel");
   const autoApplyChk = drawer.querySelector("#acp-auto");
   const autoSyncChk = drawer.querySelector("#acp-sync");
+  const proxyBtn = drawer.querySelector("#acp-proxy-btn");
+  const proxyPanel = drawer.querySelector("#acp-proxy-panel");
+  const pmEff = drawer.querySelector("#acp-pm-eff");
+  const pmSys = drawer.querySelector("#acp-pm-sys");
+  const pmFields = drawer.querySelector("#acp-pm-fields");
+  const pmHttp = drawer.querySelector("#acp-pm-http");
+  const pmHttps = drawer.querySelector("#acp-pm-https");
+  const pmAll = drawer.querySelector("#acp-pm-all");
+  const pmNo = drawer.querySelector("#acp-pm-no");
+  const pmTestBtn = drawer.querySelector("#acp-pm-test");
+  const pmSaveBtn = drawer.querySelector("#acp-pm-save");
+  const pmRes = drawer.querySelector("#acp-pm-res");
+  let proxyMode = "system";
+
+  function setProxyModeUI(mode) {
+    proxyMode = mode || "system";
+    proxyPanel.querySelectorAll(".acp-pm-mbtn").forEach((b) => b.classList.toggle("on", b.getAttribute("data-mode") === proxyMode));
+    pmFields.style.display = proxyMode === "custom" ? "flex" : "none";
+    pmSys.style.display = proxyMode === "custom" ? "none" : "block";
+    if (proxyMode === "direct") pmSys.textContent = "Direct mode: strips HTTP_PROXY / HTTPS_PROXY / ALL_PROXY from the ACP agent.";
+  }
+
+  function applyProxyState(p) {
+    if (!p) return;
+    pmEff.textContent = p.effective || p.mode || "System";
+    pmEff.title = p.effective || "";
+    proxyBtn.title = `Proxy: ${p.effective || p.mode}`;
+    pmHttp.value = p.http_proxy || "";
+    pmHttps.value = p.https_proxy || "";
+    pmAll.value = p.all_proxy || "";
+    pmNo.value = p.no_proxy || "localhost,127.0.0.1,::1";
+    setProxyModeUI(p.mode || "system");
+    if (p.mode === "system") {
+      const se = p.system_env || {};
+      const parts = [se.http_proxy ? `HTTP=${se.http_proxy}` : "", se.https_proxy ? `HTTPS=${se.https_proxy}` : "", se.all_proxy ? `ALL=${se.all_proxy}` : ""].filter(Boolean);
+      pmSys.textContent = parts.length ? `Inherited env: ${parts.join(" · ")}` : "Inherited env: (none — direct connection)";
+    }
+  }
+
+  function readProxyForm() {
+    return {
+      mode: proxyMode,
+      http_proxy: pmHttp.value.trim(),
+      https_proxy: pmHttps.value.trim(),
+      all_proxy: pmAll.value.trim(),
+      no_proxy: pmNo.value.trim(),
+    };
+  }
+
+  function showProxyMsg(cls, txt) {
+    pmRes.className = "acp-pm-res " + cls;
+    pmRes.textContent = txt;
+  }
 
   function addMessage(role, html) {
     const d = document.createElement("div"); d.className = "acp-msg " + role; d.innerHTML = html;
@@ -479,11 +575,29 @@
       const data = JSON.parse(ev.data);
       if (data.type === "ready" || data.type === "session_reset" || data.type === "session_switched") {
         setConnState(true, "ACP v1 Live");
+        if (data.proxy) applyProxyState(data.proxy);
         if (Array.isArray(data.availableModels) && data.availableModels.length) {
           modelSel.innerHTML = data.availableModels.map((m) => `<option value="${escapeHtml(m.modelId)}" ${m.modelId === data.currentModelId ? "selected" : ""}>${escapeHtml(m.name || m.modelId)}</option>`).join("");
         }
         updateSessionDropdown(data.sessions, data.sessionId);
         renderHistoryMessages(data.messages || []);
+      } else if (data.type === "proxy_state") {
+        applyProxyState(data.proxy);
+      } else if (data.type === "proxy_test_result") {
+        pmTestBtn.disabled = false; pmTestBtn.textContent = "🔌 Test";
+        showProxyMsg(data.ok ? "ok" : "err", (data.ok ? "✅ " : "❌ ") + (data.detail || "Test completed"));
+      } else if (data.type === "proxy_updated") {
+        pmSaveBtn.disabled = false; pmSaveBtn.textContent = "💾 Save & Reload ACP";
+        if (data.proxy) applyProxyState(data.proxy);
+        if (Array.isArray(data.availableModels) && data.availableModels.length) {
+          modelSel.innerHTML = data.availableModels.map((m) => `<option value="${escapeHtml(m.modelId)}" ${m.modelId === data.currentModelId ? "selected" : ""}>${escapeHtml(m.name || m.modelId)}</option>`).join("");
+        }
+        if (data.ok !== false && !data.error) {
+          setConnState(true, "ACP v1 Live");
+          showProxyMsg("ok", `✅ Saved (${data.proxy ? data.proxy.effective : "OK"}) & reloaded ACP agent.`);
+        } else {
+          showProxyMsg("err", `⚠️ Saved, but ACP reload error: ${data.error}`);
+        }
       } else if (data.type === "status") {
         if (liveTurn) liveTurn.statusTxt.textContent = data.message;
       } else if (data.type === "tick") {
@@ -592,6 +706,28 @@
   drawer.querySelector("#acp-close").addEventListener("click", () => toggle(false));
   drawer.querySelector("#acp-undo").addEventListener("click", undoLastApply);
   drawer.querySelector("#acp-new").addEventListener("click", () => wsConnected && ws.send(JSON.stringify({ action: "new_session" })));
+  proxyBtn.addEventListener("click", () => {
+    const open = !proxyPanel.classList.contains("open");
+    proxyPanel.classList.toggle("open", open);
+    proxyBtn.classList.toggle("active", open);
+    if (open && wsConnected) ws.send(JSON.stringify({ action: "get_proxy" }));
+  });
+  proxyPanel.querySelectorAll(".acp-pm-mbtn").forEach((b) => b.addEventListener("click", () => {
+    setProxyModeUI(b.getAttribute("data-mode"));
+    pmRes.className = "acp-pm-res";
+  }));
+  pmTestBtn.addEventListener("click", () => {
+    if (!wsConnected) return showProxyMsg("err", "Not connected to local ACP server.");
+    pmTestBtn.disabled = true; pmTestBtn.textContent = "⏳ Testing...";
+    showProxyMsg("info", "Testing proxy connectivity...");
+    ws.send(JSON.stringify({ action: "test_proxy", config: readProxyForm() }));
+  });
+  pmSaveBtn.addEventListener("click", () => {
+    if (!wsConnected) return showProxyMsg("err", "Not connected to local ACP server.");
+    pmSaveBtn.disabled = true; pmSaveBtn.textContent = "⏳ Reloading ACP...";
+    showProxyMsg("info", "Saving proxy settings & restarting local ACP child process...");
+    ws.send(JSON.stringify({ action: "set_proxy", config: readProxyForm() }));
+  });
   sessSel.addEventListener("change", () => { if (wsConnected && sessSel.value && sessSel.value !== currentSessionId) ws.send(JSON.stringify({ action: "switch_session", sessionId: sessSel.value })); });
   drawer.querySelector("#acp-pull").addEventListener("click", () => wsConnected && ws.send(JSON.stringify({ action: "pull_disk" })));
   drawer.querySelector("#acp-push").addEventListener("click", () => { const info = getDocAndSelection(); if (info && wsConnected) ws.send(JSON.stringify({ action: "sync_disk", content: info.doc, compile_pdf: true })); });

@@ -36,6 +36,7 @@
 - **实时修改动效**：CodeMirror 6 行级定位预览 + 打字机式应用修改 + 一键撤销（Undo）+ 自动触发重编译。
 - **完整执行过程可视化**：实时流式展示 `agent_thought_chunk`（可折叠思考过程）、`tool_call` / `tool_call_update` 工具调用卡片，以及自动解析 `<<<FIND>>> / <<<REPLACE>>>` 补丁块。
 - **交互式权限审批**：只读/检索类工具（及用户通过 `ACP_AUTO_ALLOW_TOOLS` 显式放行的工具）自动放行；写文件/执行命令类工具自动在前端弹出 **Allow / Deny** 审批卡片（响应 `session/request_permission`）。
+- **可视化代理管理**：在 Overleaf 侧边栏与独立 Studio 顶部点击 **🌐 Proxy** 即可切换 **继承系统环境 / 自定义代理 / 直连** 模式，支持 `http://`、`https://`、`socks5h://` 及 `NO_PROXY`、密码脱敏展示、一键连通性与鉴权测试（`407` 检测 + 延迟），保存后自动热重启 ACP 子进程并恢复当前会话。
 - **完整对话历史持久化**：历史对话、思考折叠块、工具调用卡片和时间戳全部落盘保存至 `data/chat_history.json`，刷新页面不丢失。
 - **顺手的输入交互**：`Enter` 直接发送、`Shift+Enter` 换行，兼容中文输入法选词（`isComposing` 保护），Overleaf 内支持 `Ctrl/Cmd + K` 快速唤起/收起侧边栏。
 - **干净的 PDF 预览**：自动屏蔽每次编译后弹出的文件大纲（File Outline）与 PDF 书签侧边栏。
@@ -112,7 +113,7 @@ docker compose -f docker-compose.overleaf.yml up -d
 | `ACP_AUTO_ALLOW_TOOLS` | *（空）* | 额外自动放行的 MCP/工具关键字（逗号分隔）。 |
 | `OVERLEAF_URL` | `http://127.0.0.1:8880` | 本地 Overleaf CE 地址，用于校验 `overleaf.sid` 实现免登联动。 |
 | `OVERLEAF_CONTAINER` | `overleaf` | `scripts/install_overleaf_embed.sh` 目标容器名称。 |
-| `HTTP_PROXY` / `HTTPS_PROXY` | *（继承 shell）* | 可选代理配置，自动继承终端环境变量，切勿把带账号密码的代理提交到 Git。 |
+| `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` | *（继承 shell）* | 默认在 `System Env` 模式下继承终端代理；也支持在网页 **🌐 Proxy** 面板实时配置（本地 `0600` 权限保存至 `data/proxy_config.json`，已 git-ignore）。 |
 
 ---
 

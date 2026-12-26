@@ -20,10 +20,12 @@ import re
 import secrets
 import shlex
 import shutil
+import socket
 import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -32,9 +34,10 @@ from aiohttp import web, WSMsgType
 APP_DIR = Path(__file__).resolve().parent
 ROOT_DIR = APP_DIR.parent
 STATIC_DIR = APP_DIR / "static"
-DATA_DIR = ROOT_DIR / "data"
+DATA_DIR = Path(os.environ.get("DATA_DIR", str(ROOT_DIR / "data"))).resolve()
 HISTORY_DIR = DATA_DIR / "tex_history"
 CHAT_HISTORY_PATH = DATA_DIR / "chat_history.json"
+PROXY_CONFIG_PATH = DATA_DIR / "proxy_config.json"
 SECRET_PATH = DATA_DIR / ".studio_secret"
 AUTOPASS_PATH = DATA_DIR / ".generated_password"
 STDERR_LOG = DATA_DIR / "acp_stderr.log"
@@ -170,6 +173,350 @@ class ChatHistoryStore:
 
 
 history_store = ChatHistoryStore(CHAT_HISTORY_PATH)
+
+
+# ==================== Runtime Proxy Management ====================
+ALLOWED_PROXY_SCHEMES = {"http", "https", "socks4", "socks5", "socks5h"}
+PROXY_ENV_KEYS = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+)
+DEFAULT_NO_PROXY = "localhost,127.0.0.1,::1"
+DEFAULT_PROXY_PROBE_URL = "https://www.google.com/generate_204"
+MASKED_PASS_SENTINEL = "****"
+
+
+def mask_proxy_url(url: str) -> str:
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    try:
+        p = urllib.parse.urlsplit(raw)
+        if not p.scheme or not p.hostname:
+            return raw
+        host = f"[{p.hostname}]" if ":" in p.hostname else p.hostname
+        port = f":{p.port}" if p.port else ""
+        if p.username is not None:
+            user = urllib.parse.quote(p.username, safe="")
+            auth = f"{user}:{MASKED_PASS_SENTINEL}@" if p.password is not None else f"{user}@"
+        else:
+            auth = ""
+        return urllib.parse.urlunsplit((p.scheme, f"{auth}{host}{port}", p.path, p.query, p.fragment))
+    except Exception:
+        return raw
+
+
+def validate_proxy_url(url: str, field_name: str = "proxy") -> str:
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    if any(ch in raw for ch in ("\r", "\n", "\t", " ")):
+        raise ValueError(f"{field_name} must not contain whitespace or control characters")
+    p = urllib.parse.urlsplit(raw)
+    if p.scheme.lower() not in ALLOWED_PROXY_SCHEMES:
+        raise ValueError(f"{field_name} scheme must be one of: {', '.join(sorted(ALLOWED_PROXY_SCHEMES))}")
+    if not p.hostname:
+        raise ValueError(f"{field_name} must include a valid host")
+    try:
+        _ = p.port
+    except ValueError as exc:
+        raise ValueError(f"{field_name} has an invalid port") from exc
+    return raw
+
+
+def _ensure_local_no_proxy(raw_no_proxy: str) -> str:
+    items = [x.strip() for x in (raw_no_proxy or "").split(",") if x.strip()]
+    lower = {x.lower() for x in items}
+    for req in ("localhost", "127.0.0.1"):
+        if req not in lower:
+            items.append(req)
+            lower.add(req)
+    return ",".join(items)
+
+
+class ProxyConfigStore:
+    """Manages runtime outbound proxy configuration for the local ACP child process.
+
+    Modes:
+      - system: inherit proxy variables from the host shell / .env
+      - custom: apply user-configured proxy variables (persisted with 0600 permissions)
+      - direct: explicitly clear all proxy variables for the ACP child process
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.config = {
+            "mode": "system",
+            "http_proxy": "",
+            "https_proxy": "",
+            "all_proxy": "",
+            "no_proxy": DEFAULT_NO_PROXY,
+            "updated_at": 0,
+        }
+        self._load()
+
+    def _load(self):
+        if not self.path.exists():
+            return
+        try:
+            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                mode = loaded.get("mode", "system")
+                if mode not in ("system", "custom", "direct"):
+                    mode = "system"
+                self.config.update(
+                    {
+                        "mode": mode,
+                        "http_proxy": str(loaded.get("http_proxy") or ""),
+                        "https_proxy": str(loaded.get("https_proxy") or ""),
+                        "all_proxy": str(loaded.get("all_proxy") or ""),
+                        "no_proxy": str(loaded.get("no_proxy") or DEFAULT_NO_PROXY),
+                        "updated_at": int(loaded.get("updated_at") or 0),
+                    }
+                )
+        except Exception:
+            pass
+
+    def _save(self):
+        tmp = self.path.with_suffix(".json.tmp")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(self.config, f, ensure_ascii=False, indent=2)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, self.path)
+        os.chmod(self.path, 0o600)
+
+    def _resolve_masked(self, new_val: str, existing_val: str) -> str:
+        """If the user leaves a masked credential untouched, preserve the stored secret."""
+        new_raw = (new_val or "").strip()
+        if not new_raw or not existing_val:
+            return new_raw
+        if new_raw == mask_proxy_url(existing_val):
+            return existing_val
+        return new_raw
+
+    def resolve_candidate(self, payload: dict | None) -> dict:
+        if not isinstance(payload, dict):
+            return dict(self.config)
+        mode = (payload.get("mode") or self.config.get("mode") or "system").strip().lower()
+        if mode not in ("system", "custom", "direct"):
+            raise ValueError("Proxy mode must be one of: system, custom, direct")
+        http_p = validate_proxy_url(
+            self._resolve_masked(payload.get("http_proxy", self.config["http_proxy"]), self.config["http_proxy"]),
+            "http_proxy",
+        )
+        https_p = validate_proxy_url(
+            self._resolve_masked(payload.get("https_proxy", self.config["https_proxy"]), self.config["https_proxy"]),
+            "https_proxy",
+        )
+        all_p = validate_proxy_url(
+            self._resolve_masked(payload.get("all_proxy", self.config["all_proxy"]), self.config["all_proxy"]),
+            "all_proxy",
+        )
+        no_p = (payload.get("no_proxy") if "no_proxy" in payload else self.config["no_proxy"]) or ""
+        no_p = _ensure_local_no_proxy(str(no_p).replace("\r", "").replace("\n", ""))
+        return {
+            "mode": mode,
+            "http_proxy": http_p,
+            "https_proxy": https_p,
+            "all_proxy": all_p,
+            "no_proxy": no_p,
+            "updated_at": int(time.time()),
+        }
+
+    def update(self, payload: dict) -> dict:
+        self.config = self.resolve_candidate(payload)
+        self._save()
+        return self.public_state()
+
+    def _system_env_snapshot(self) -> dict:
+        return {
+            "http_proxy": os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy") or "",
+            "https_proxy": os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or "",
+            "all_proxy": os.environ.get("ALL_PROXY") or os.environ.get("all_proxy") or "",
+            "no_proxy": os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or "",
+        }
+
+    def apply_to_env(self, env: dict, cfg: dict | None = None) -> dict:
+        c = cfg or self.config
+        mode = c.get("mode", "system")
+        if mode == "system":
+            if c.get("no_proxy") and not (env.get("NO_PROXY") or env.get("no_proxy")):
+                env["NO_PROXY"] = env["no_proxy"] = _ensure_local_no_proxy(c["no_proxy"])
+            return env
+
+        for k in PROXY_ENV_KEYS:
+            env.pop(k, None)
+
+        if mode == "direct":
+            return env
+
+        # mode == "custom"
+        http_p = (c.get("http_proxy") or "").strip()
+        https_p = (c.get("https_proxy") or "").strip() or http_p
+        all_p = (c.get("all_proxy") or "").strip()
+        no_p = _ensure_local_no_proxy(c.get("no_proxy") or DEFAULT_NO_PROXY)
+        if http_p:
+            env["HTTP_PROXY"] = env["http_proxy"] = http_p
+        if https_p:
+            env["HTTPS_PROXY"] = env["https_proxy"] = https_p
+        if all_p:
+            env["ALL_PROXY"] = env["all_proxy"] = all_p
+        env["NO_PROXY"] = env["no_proxy"] = no_p
+        return env
+
+    def effective_summary(self, cfg: dict | None = None) -> str:
+        c = cfg or self.config
+        mode = c.get("mode", "system")
+        if mode == "direct":
+            return "Direct (no proxy)"
+        if mode == "system":
+            sys_env = self._system_env_snapshot()
+            active = sys_env["https_proxy"] or sys_env["http_proxy"] or sys_env["all_proxy"]
+            return f"System: {mask_proxy_url(active)}" if active else "System (direct)"
+        active = c.get("https_proxy") or c.get("http_proxy") or c.get("all_proxy")
+        return f"Custom: {mask_proxy_url(active)}" if active else "Custom (empty — direct)"
+
+    def public_state(self) -> dict:
+        sys_env = self._system_env_snapshot()
+        return {
+            "mode": self.config["mode"],
+            "http_proxy": mask_proxy_url(self.config["http_proxy"]),
+            "https_proxy": mask_proxy_url(self.config["https_proxy"]),
+            "all_proxy": mask_proxy_url(self.config["all_proxy"]),
+            "no_proxy": self.config["no_proxy"],
+            "updated_at": self.config["updated_at"],
+            "effective": self.effective_summary(),
+            "system_env": {
+                "http_proxy": mask_proxy_url(sys_env["http_proxy"]),
+                "https_proxy": mask_proxy_url(sys_env["https_proxy"]),
+                "all_proxy": mask_proxy_url(sys_env["all_proxy"]),
+                "no_proxy": sys_env["no_proxy"],
+            },
+        }
+
+    def test_proxy_sync(self, payload: dict | None = None, probe_url: str | None = None) -> dict:
+        try:
+            c = self.resolve_candidate(payload) if payload is not None else dict(self.config)
+        except ValueError as exc:
+            return {"ok": False, "latency_ms": 0, "mode": "invalid", "effective": "", "detail": str(exc)}
+
+        target_url = (probe_url or DEFAULT_PROXY_PROBE_URL).strip()
+        tp = urllib.parse.urlsplit(target_url)
+        if tp.scheme not in ("http", "https") or not tp.hostname:
+            return {"ok": False, "latency_ms": 0, "mode": c["mode"], "effective": self.effective_summary(c), "detail": "Invalid probe URL"}
+
+        test_env = self.apply_to_env(os.environ.copy(), c)
+        http_p = test_env.get("HTTP_PROXY") or ""
+        https_p = test_env.get("HTTPS_PROXY") or ""
+        all_p = test_env.get("ALL_PROXY") or ""
+        primary = https_p if tp.scheme == "https" else http_p
+        primary = primary or all_p
+        summary = self.effective_summary(c)
+        t0 = time.monotonic()
+
+        # 1. SOCKS proxy handshake check (no external PySocks dependency needed)
+        if primary and urllib.parse.urlsplit(primary).scheme.lower().startswith("socks"):
+            pp = urllib.parse.urlsplit(primary)
+            port = pp.port or 1080
+            try:
+                with socket.create_connection((pp.hostname, port), timeout=5) as sock:
+                    sock.settimeout(5)
+                    if pp.scheme.lower().startswith("socks5"):
+                        sock.sendall(b"\x05\x02\x00\x02")
+                        resp = sock.recv(2)
+                        if len(resp) < 2 or resp[0] != 5:
+                            raise RuntimeError("Invalid SOCKS5 server greeting")
+                        if resp[1] == 0xFF:
+                            raise RuntimeError("SOCKS5 proxy rejected authentication methods")
+                ms = int((time.monotonic() - t0) * 1000)
+                return {
+                    "ok": True,
+                    "latency_ms": ms,
+                    "mode": c["mode"],
+                    "effective": summary,
+                    "detail": f"SOCKS proxy handshake succeeded ({pp.hostname}:{port}) in {ms}ms",
+                }
+            except Exception as exc:
+                ms = int((time.monotonic() - t0) * 1000)
+                return {
+                    "ok": False,
+                    "latency_ms": ms,
+                    "mode": c["mode"],
+                    "effective": summary,
+                    "detail": f"SOCKS proxy unreachable ({pp.hostname}:{port}): {exc}",
+                }
+
+        # 2. HTTP / HTTPS proxy TCP pre-check + outbound probe
+        if primary:
+            pp = urllib.parse.urlsplit(primary)
+            port = pp.port or (443 if pp.scheme.lower() == "https" else 80)
+            try:
+                with socket.create_connection((pp.hostname, port), timeout=5):
+                    pass
+            except Exception as exc:
+                ms = int((time.monotonic() - t0) * 1000)
+                return {
+                    "ok": False,
+                    "latency_ms": ms,
+                    "mode": c["mode"],
+                    "effective": summary,
+                    "detail": f"Proxy TCP connect failed ({pp.hostname}:{port}): {exc}",
+                }
+
+        proxies = {}
+        if http_p:
+            proxies["http"] = http_p
+        if https_p:
+            proxies["https"] = https_p
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
+        req = urllib.request.Request(target_url, method="HEAD", headers={"User-Agent": "overleaf-acp/1.0"})
+        try:
+            with opener.open(req, timeout=7) as resp:
+                ms = int((time.monotonic() - t0) * 1000)
+                return {
+                    "ok": True,
+                    "latency_ms": ms,
+                    "mode": c["mode"],
+                    "effective": summary,
+                    "detail": f"HTTP {resp.status} via {summary} in {ms}ms",
+                }
+        except urllib.error.HTTPError as exc:
+            ms = int((time.monotonic() - t0) * 1000)
+            if exc.code == 407:
+                return {
+                    "ok": False,
+                    "latency_ms": ms,
+                    "mode": c["mode"],
+                    "effective": summary,
+                    "detail": "407 Proxy Authentication Required — check username/password",
+                }
+            # Any non-407 HTTP status from the remote target still proves proxy + TLS worked
+            return {
+                "ok": exc.code < 500,
+                "latency_ms": ms,
+                "mode": c["mode"],
+                "effective": summary,
+                "detail": f"HTTP {exc.code} via {summary} in {ms}ms",
+            }
+        except Exception as exc:
+            ms = int((time.monotonic() - t0) * 1000)
+            return {
+                "ok": False,
+                "latency_ms": ms,
+                "mode": c["mode"],
+                "effective": summary,
+                "detail": f"Probe failed via {summary}: {exc}",
+            }
+
+
+proxy_store = ProxyConfigStore(PROXY_CONFIG_PATH)
 
 
 # ==================== Auth Helpers ====================
@@ -422,7 +769,7 @@ class OfficialACPClient:
         if self._is_alive():
             return
         await self.close()
-        env = os.environ.copy()
+        env = proxy_store.apply_to_env(os.environ.copy())
         self.proc = await asyncio.create_subprocess_exec(
             *ACP_COMMAND,
             stdin=asyncio.subprocess.PIPE,
@@ -452,6 +799,16 @@ class OfficialACPClient:
             if await self.try_load_session(active["id"]):
                 return
         await self.new_session()
+
+    async def restart_with_proxy(self):
+        """Hot-restart the local ACP child process to pick up updated proxy env vars."""
+        await self.close()
+        await self.ensure_started()
+        return {
+            "sessionId": self.session_id,
+            "availableModels": self.available_models,
+            "currentModelId": self.current_model,
+        }
 
     async def try_load_session(self, session_id: str) -> bool:
         try:
@@ -932,6 +1289,52 @@ async def handle_sync_overleaf(request: web.Request):
     return web.json_response({"ok": p.returncode == 0, "output": p.stdout.strip()})
 
 
+async def handle_get_proxy(request: web.Request):
+    await require_auth(request)
+    return web.json_response({"ok": True, "proxy": proxy_store.public_state()})
+
+
+async def handle_set_proxy(request: web.Request):
+    await require_auth(request)
+    data = await request.json()
+    try:
+        state = proxy_store.update(data if isinstance(data, dict) else {})
+    except ValueError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+    restarted = False
+    restart_err = ""
+    if bool((data or {}).get("restart_acp", True)):
+        try:
+            async with acp_client.lock:
+                await acp_client.restart_with_proxy()
+            restarted = True
+        except Exception as exc:
+            restart_err = str(exc)
+    for client_ws in list(ACTIVE_WS):
+        await safe_ws_send(
+            client_ws,
+            {
+                "type": "proxy_updated",
+                "proxy": state,
+                "restarted": restarted,
+                "error": restart_err,
+            },
+        )
+    return web.json_response({"ok": True, "proxy": state, "restarted": restarted, "error": restart_err})
+
+
+async def handle_test_proxy(request: web.Request):
+    await require_auth(request)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    cfg_payload = data.get("config") if isinstance(data, dict) and "config" in data else (data if isinstance(data, dict) and data else None)
+    probe_url = data.get("probe_url") if isinstance(data, dict) else None
+    res = await asyncio.to_thread(proxy_store.test_proxy_sync, cfg_payload, probe_url)
+    return web.json_response(res)
+
+
 def build_history_payload():
     active = history_store.get_session(acp_client.session_id) or history_store.get_active_session()
     return {
@@ -957,10 +1360,12 @@ async def handle_ws(request: web.Request):
                 "protocol": f"ACP v1 ({' '.join(ACP_COMMAND)})",
                 "availableModels": acp_client.available_models,
                 "currentModelId": acp_client.current_model,
+                "proxy": proxy_store.public_state(),
                 **build_history_payload(),
             },
         )
     except Exception as exc:
+        await safe_ws_send(ws, {"type": "proxy_state", "proxy": proxy_store.public_state()})
         await safe_ws_send(ws, {"type": "error", "message": f"Failed to start ACP agent: {exc}"})
 
     try:
@@ -998,6 +1403,43 @@ async def handle_ws(request: web.Request):
                         **build_history_payload(),
                     },
                 )
+
+            elif action == "get_proxy":
+                await safe_ws_send(ws, {"type": "proxy_state", "proxy": proxy_store.public_state()})
+
+            elif action == "test_proxy":
+                cfg_payload = data.get("config") if isinstance(data.get("config"), dict) else None
+                probe_url = data.get("probe_url")
+                res = await asyncio.to_thread(proxy_store.test_proxy_sync, cfg_payload, probe_url)
+                await safe_ws_send(ws, {"type": "proxy_test_result", **res})
+
+            elif action == "set_proxy":
+                cfg_payload = data.get("config") if isinstance(data.get("config"), dict) else data
+                try:
+                    state = proxy_store.update(cfg_payload)
+                except ValueError as exc:
+                    await safe_ws_send(ws, {"type": "proxy_updated", "ok": False, "error": str(exc), "proxy": proxy_store.public_state()})
+                    continue
+                restarted = False
+                restart_err = ""
+                info = {}
+                try:
+                    async with acp_client.lock:
+                        info = await acp_client.restart_with_proxy()
+                    restarted = True
+                except Exception as exc:
+                    restart_err = str(exc)
+                payload_out = {
+                    "type": "proxy_updated",
+                    "ok": not bool(restart_err),
+                    "proxy": state,
+                    "restarted": restarted,
+                    "error": restart_err,
+                    **info,
+                    **build_history_payload(),
+                }
+                for client_ws in list(ACTIVE_WS):
+                    await safe_ws_send(client_ws, payload_out)
 
             elif action == "permission_reply":
                 acp_client.resolve_permission(data.get("permId", ""), data.get("optionId"))
@@ -1191,6 +1633,9 @@ def create_app():
     app.router.add_get("/api/pdf", handle_get_pdf)
     app.router.add_get("/api/tex", handle_download_tex)
     app.router.add_post("/api/sync-overleaf", handle_sync_overleaf)
+    app.router.add_get("/api/proxy", handle_get_proxy)
+    app.router.add_post("/api/proxy", handle_set_proxy)
+    app.router.add_post("/api/proxy/test", handle_test_proxy)
     app.router.add_get("/ws", handle_ws)
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)

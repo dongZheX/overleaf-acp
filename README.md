@@ -36,6 +36,7 @@ Why this architecture?
 - **Live Editing Animations**: Inline CodeMirror 6 diff preview + smooth typewriter patch application + one-click Undo and auto-recompile.
 - **Full Agent Observability**: Streams `agent_thought_chunk` (collapsible reasoning), `tool_call` / `tool_call_update` cards, and final markdown replies with exact `<<<FIND>>> / <<<REPLACE>>>` patch extraction.
 - **Interactive Tool Permissions**: Read/search/fetch tools (plus optional user-defined `ACP_AUTO_ALLOW_TOOLS`) are auto-approved; write/execute tools pause and display interactive **Allow / Deny** cards right inside the chat panel (`session/request_permission`).
+- **Runtime Proxy Management**: Click **🌐 Proxy** right inside Overleaf or Studio to switch between **System Env**, **Custom Proxy** (`http://`, `https://`, `socks5h://`, with masked credentials & `NO_PROXY`), and **Direct** mode, test proxy connectivity/auth (`407` detection + latency), and hot-reload the ACP agent without restarting the server.
 - **Persistent Chat History**: Full conversation log (thoughts, tool cards, patches, timestamps) is saved locally in `data/chat_history.json` and restored across reloads.
 - **Ergonomic Input**: `Enter` sends, `Shift+Enter` inserts a newline, full CJK IME composition safety (`isComposing`), and `Ctrl/Cmd + K` toggles the copilot drawer inside Overleaf.
 - **Clean PDF View**: Automatically suppresses Overleaf's auto-popping File Outline / PDF Document Outline sidebar after compilation.
@@ -112,7 +113,7 @@ Refresh your Overleaf project and click **ACP Copilot** (or press `Ctrl/Cmd + K`
 | `ACP_AUTO_ALLOW_TOOLS` | *(empty)* | Comma-separated keywords for additional MCP/tools to auto-approve. |
 | `OVERLEAF_URL` | `http://127.0.0.1:8880` | Local Overleaf CE base URL for `overleaf.sid` SSO verification. |
 | `OVERLEAF_CONTAINER` | `overleaf` | Docker container name targeted by `scripts/install_overleaf_embed.sh`. |
-| `HTTP_PROXY` / `HTTPS_PROXY` | *(inherited)* | Optional outbound proxy inherited from your shell environment. |
+| `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` | *(inherited)* | Optional outbound proxy inherited in `System Env` mode (can also be managed at runtime via the **🌐 Proxy** panel, saved to `data/proxy_config.json` with `0600` permissions). |
 
 ---
 
