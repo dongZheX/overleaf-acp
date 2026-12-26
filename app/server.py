@@ -1346,13 +1346,14 @@ def build_history_payload():
 
 async def handle_ws(request: web.Request):
     await require_auth(request)
-    ws = web.WebSocketResponse(max_msg_size=8 * 1024 * 1024, heartbeat=25)
+    ws = web.WebSocketResponse(max_msg_size=8 * 1024 * 1024, heartbeat=60)
     await ws.prepare(request)
     ACTIVE_WS.add(ws)
 
     try:
-        async with acp_client.lock:
-            await acp_client.ensure_started()
+        if not acp_client._is_alive():
+            async with acp_client.lock:
+                await acp_client.ensure_started()
         await safe_ws_send(
             ws,
             {
@@ -1377,6 +1378,10 @@ async def handle_ws(request: web.Request):
             except Exception:
                 continue
             action = data.get("action")
+
+            if action == "ping":
+                await safe_ws_send(ws, {"type": "pong", "ts": int(time.time())})
+                continue
 
             if action == "new_session":
                 try:

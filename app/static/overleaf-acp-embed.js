@@ -18,6 +18,9 @@
 
   let ws = null;
   let wsConnected = false;
+  let reconnectTimer = null;
+  let pingTimer = null;
+  let lastRenderedSig = "";
   let currentSessionId = null;
   let lastSnapshotBeforeApply = null;
   let isApplying = false;
@@ -238,16 +241,65 @@
   }
   function hideLiveBadge() { const old = document.getElementById("acp-live-b"); if (old) old.remove(); }
 
+  function findFlexibleSpan(doc, needle) {
+    if (!needle) return null;
+    let idx = doc.indexOf(needle);
+    if (idx !== -1) return { from: idx, to: idx + needle.length };
+    const trimmed = needle.trim();
+    if (!trimmed) return null;
+    idx = doc.indexOf(trimmed);
+    if (idx !== -1) return { from: idx, to: idx + trimmed.length };
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    if (tokens.length > 0 && tokens.length <= 200) {
+      const pattern = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+      try {
+        const m = new RegExp(pattern).exec(doc);
+        if (m) return { from: m.index, to: m.index + m[0].length };
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function highlightSpanInView(view, from, to) {
+    view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+    setTimeout(() => {
+      const edRect = view.scrollDOM.getBoundingClientRect();
+      const cStart = view.coordsAtPos(from);
+      const cEnd = view.coordsAtPos(Math.min(to, from + 200)) || cStart;
+      if (cStart) {
+        const flash = createOv("acp-flash", {
+          left: edRect.left + 4,
+          top: Math.max(edRect.top, cStart.top - 2),
+          width: edRect.width - 14,
+          height: Math.min(Math.max(22, (cEnd ? cEnd.bottom : cStart.bottom) - cStart.top + 6), 130),
+        });
+        setTimeout(() => flash.remove(), 1300);
+      }
+    }, 100);
+  }
+
+  function locateEditInEditor(edit) {
+    const view = getEditorView();
+    if (!view) return addMessage("system", "Open a .tex file in the editor first.");
+    const doc = view.state.doc.toString();
+    const span = findFlexibleSpan(doc, edit.replacement) || findFlexibleSpan(doc, edit.target);
+    if (span) highlightSpanInView(view, span.from, span.to);
+    else addMessage("system", "This snippet is no longer present in the document (it may have been overwritten).");
+  }
+
   async function animateSingleEdit(view, edit) {
     const doc = view.state.doc.toString();
-    let from = doc.indexOf(edit.target);
-    if (from === -1) {
-      const stripped = (edit.target || "").trim();
-      from = doc.indexOf(stripped);
-      if (from === -1) return { applied: false };
-      edit = { ...edit, target: stripped };
+    const span = findFlexibleSpan(doc, edit.target);
+    if (!span) {
+      const repSpan = findFlexibleSpan(doc, edit.replacement);
+      if (repSpan) {
+        highlightSpanInView(view, repSpan.from, repSpan.to);
+        return { applied: false, alreadyApplied: true };
+      }
+      return { applied: false, alreadyApplied: false };
     }
-    const to = from + edit.target.length;
+    const from = span.from;
+    const to = span.to;
 
     view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
     await sleep(140);
@@ -295,27 +347,36 @@
   }
 
   async function applyEditsWithAnimation(edits, msgId, autoCompile = true, autoSync = true) {
-    if (isApplying) return;
+    if (isApplying) return { appliedIds: [], alreadyIds: [] };
     const view = getEditorView();
-    if (!view) return addMessage("system", "Open a .tex file in the editor first.");
+    if (!view) { addMessage("system", "Open a .tex file in the editor first."); return { appliedIds: [], alreadyIds: [] }; }
     isApplying = true;
     lastSnapshotBeforeApply = view.state.doc.toString();
     const appliedIds = [];
+    const alreadyIds = [];
     try {
       for (const e of edits) {
         const r = await animateSingleEdit(view, e);
-        if (r.applied) appliedIds.push(e.id);
+        if (r.applied) { e.applied = true; appliedIds.push(e.id); }
+        else if (r.alreadyApplied) { e.applied = true; alreadyIds.push(e.id); }
         await sleep(160);
       }
       hideLiveBadge();
+      const doneIds = appliedIds.concat(alreadyIds);
+      if (doneIds.length > 0 && msgId && wsConnected) {
+        ws.send(JSON.stringify({ action: "mark_applied", sessionId: currentSessionId, msgId, editIds: doneIds }));
+      }
       if (appliedIds.length > 0) {
-        if (msgId && wsConnected) ws.send(JSON.stringify({ action: "mark_applied", sessionId: currentSessionId, msgId, editIds: appliedIds }));
         if (autoCompile) { await sleep(180); triggerRecompile(); }
         if (autoSync && wsConnected) ws.send(JSON.stringify({ action: "sync_disk", content: view.state.doc.toString(), compile_pdf: true }));
-        addMessage("system", `✨ Applied ${appliedIds.length}/${edits.length} edit(s)${autoCompile ? " + triggered recompile" : ""}.`);
+        const extra = alreadyIds.length ? ` (${alreadyIds.length} already active)` : "";
+        addMessage("system", `✨ Applied ${appliedIds.length}/${edits.length} edit(s)${extra}${autoCompile ? " + triggered recompile" : ""}.`);
+      } else if (alreadyIds.length > 0) {
+        addMessage("system", "✅ Edit is already applied in the editor (scrolled & highlighted).");
       } else {
-        addMessage("system", "Could not match target text (it may have been edited). Please retry.");
+        addMessage("system", "⚠️ Original text was modified manually and could not be matched. Please ask ACP Copilot to regenerate.");
       }
+      return { appliedIds, alreadyIds };
     } finally {
       hideLiveBadge();
       isApplying = false;
@@ -509,36 +570,70 @@
     if (m.modelId) meta.push(m.modelId);
     if (meta.length) html += `<div class="acp-meta">${escapeHtml(meta.join(" · "))}</div>`;
 
+    const singleMode = edits.length === 1;
     edits.forEach((e, idx) => {
+      const btnTxt = e.applied
+        ? "✅ Applied · Locate"
+        : (singleMode ? "✨ Animate Apply + Recompile" : "✨ Apply Only This");
       html += `
         <div class="acp-diff">
           <div class="acp-dh"><span>Edit #${idx + 1}${e.line > 0 ? ` · L${e.line}` : ""}</span><span style="color:#1d4ed8;">${escapeHtml(e.reason || "")}</span></div>
           <div class="acp-db"><div class="acp-del">- ${escapeHtml(e.target)}</div><div class="acp-add">+ ${escapeHtml(e.replacement)}</div></div>
-          <div class="acp-da"><button class="acp-bone${e.applied ? " done" : ""}" data-single="${idx}">${e.applied ? "✅ Applied (replay)" : "✨ Animate Apply"}</button></div>
+          <div class="acp-da"><button class="acp-bone${e.applied ? " done" : ""}" data-single="${idx}">${btnTxt}</button></div>
         </div>`;
     });
 
     const allApplied = edits.length > 0 && edits.every((e) => e.applied);
-    if (edits.length) html += `<button class="acp-ball">${allApplied ? "✅ All applied (replay animation)" : `⚡ Animate Apply All (${edits.length}) + Recompile`}</button>`;
+    if (edits.length > 1) {
+      html += `<button class="acp-ball">${allApplied ? `✅ All ${edits.length} edits applied` : `⚡ Apply All (${edits.length}) + Recompile`}</button>`;
+    }
     container.innerHTML = html;
 
-    container.querySelectorAll("[data-single]").forEach((btn) => {
+    const refreshButtons = () => {
+      container.querySelectorAll("[data-single]").forEach((b) => {
+        const i = parseInt(b.getAttribute("data-single"), 10);
+        if (edits[i] && edits[i].applied) {
+          b.classList.add("done");
+          b.textContent = "✅ Applied · Locate";
+        }
+      });
+      const ab = container.querySelector(".acp-ball");
+      if (ab && edits.every((e) => e.applied)) {
+        ab.textContent = `✅ All ${edits.length} edits applied`;
+        ab.style.background = "#64748b";
+      }
+    };
+
+    const singleBtns = Array.from(container.querySelectorAll("[data-single]"));
+    singleBtns.forEach((btn) => {
       btn.addEventListener("click", async () => {
         const idx = parseInt(btn.getAttribute("data-single"), 10);
+        if (edits[idx].applied) { locateEditInEditor(edits[idx]); return; }
         btn.disabled = true; btn.textContent = "⏳ Applying...";
         await applyEditsWithAnimation([edits[idx]], m.id, true, autoSyncChk.checked);
-        btn.disabled = false; btn.classList.add("done"); btn.textContent = "✅ Applied (replay)";
+        btn.disabled = false;
+        refreshButtons();
       });
     });
 
     const allBtn = container.querySelector(".acp-ball");
     if (allBtn) {
+      if (allApplied) allBtn.style.background = "#64748b";
       allBtn.addEventListener("click", async () => {
+        const pending = edits.filter((e) => !e.applied);
+        if (!pending.length) { locateEditInEditor(edits[0]); return; }
         allBtn.disabled = true; allBtn.textContent = "✨ Streaming edits into editor...";
-        await applyEditsWithAnimation(edits, m.id, true, autoSyncChk.checked);
-        allBtn.disabled = false; allBtn.textContent = "✅ All applied (replay animation)";
+        await applyEditsWithAnimation(pending, m.id, true, autoSyncChk.checked);
+        allBtn.disabled = false;
+        refreshButtons();
       });
-      if (allowAutoApply && autoApplyChk.checked && !allApplied) setTimeout(() => { if (!allBtn.disabled) allBtn.click(); }, 260);
+    }
+
+    if (allowAutoApply && autoApplyChk.checked && edits.length > 0 && !allApplied) {
+      setTimeout(() => {
+        if (allBtn && !allBtn.disabled) allBtn.click();
+        else if (singleBtns[0] && !singleBtns[0].disabled) singleBtns[0].click();
+      }, 260);
     }
     msgBox.scrollTop = msgBox.scrollHeight;
   }
@@ -566,13 +661,33 @@
     connBadge.textContent = label;
   }
 
+  function scheduleReconnect(delayMs = 2000) {
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(() => { reconnectTimer = null; connectWS(); }, delayMs);
+  }
+
   function connectWS() {
-    try { ws = new WebSocket(WS_URL); } catch (e) { setConnState(false, "Failed"); return; }
-    ws.onopen = () => setConnState(true, "ACP v1");
-    ws.onclose = () => { setConnState(false, "Reconnecting..."); setTimeout(connectWS, 3000); };
-    ws.onerror = () => setConnState(false, "Disconnected");
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    try { ws = new WebSocket(WS_URL); } catch (e) { setConnState(false, "Failed"); scheduleReconnect(3000); return; }
+    ws.onopen = () => {
+      setConnState(true, "ACP v1");
+      if (pingTimer) clearInterval(pingTimer);
+      pingTimer = setInterval(() => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try { ws.send(JSON.stringify({ action: "ping" })); } catch (e) {}
+        }
+      }, 25000);
+    };
+    ws.onclose = () => {
+      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+      setConnState(false, "Reconnecting...");
+      scheduleReconnect(2000);
+    };
+    ws.onerror = () => { try { ws.close(); } catch (e) {} };
     ws.onmessage = (ev) => {
       const data = JSON.parse(ev.data);
+      if (data.type === "pong") return;
       if (data.type === "ready" || data.type === "session_reset" || data.type === "session_switched") {
         setConnState(true, "ACP v1 Live");
         if (data.proxy) applyProxyState(data.proxy);
@@ -580,7 +695,12 @@
           modelSel.innerHTML = data.availableModels.map((m) => `<option value="${escapeHtml(m.modelId)}" ${m.modelId === data.currentModelId ? "selected" : ""}>${escapeHtml(m.name || m.modelId)}</option>`).join("");
         }
         updateSessionDropdown(data.sessions, data.sessionId);
-        renderHistoryMessages(data.messages || []);
+        const msgs = data.messages || [];
+        const sig = `${data.sessionId || ""}:${msgs.length}`;
+        if (data.type !== "ready" || (!liveTurn && sig !== lastRenderedSig)) {
+          lastRenderedSig = sig;
+          renderHistoryMessages(msgs);
+        }
       } else if (data.type === "proxy_state") {
         applyProxyState(data.proxy);
       } else if (data.type === "proxy_test_result") {
@@ -735,6 +855,9 @@
   sendBtn.addEventListener("click", sendPrompt);
   promptInput.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendPrompt(); } });
   document.addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); toggle(); } else if (e.key === "Escape" && drawer.classList.contains("open")) toggle(false); });
+
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && (!ws || ws.readyState === WebSocket.CLOSED)) connectWS(); });
+  window.addEventListener("online", () => { if (!ws || ws.readyState === WebSocket.CLOSED) connectWS(); });
 
   connectWS();
 })();

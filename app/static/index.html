@@ -282,7 +282,7 @@
   const readProxyForm = () => ({ mode: proxyMode, http_proxy: pmHttp.value.trim(), https_proxy: pmHttps.value.trim(), all_proxy: pmAll.value.trim(), no_proxy: pmNo.value.trim() });
   const showProxyMsg = (cls, txt) => { pmRes.className = "pm-res " + cls; pmRes.textContent = txt; };
 
-  let ws = null, wsReady = false, currentSessionId = null, lastSnapshot = null, isAnimating = false, animState = null, liveTurn = null;
+  let ws = null, wsReady = false, reconnectTimer = null, pingTimer = null, lastRenderedSig = "", currentSessionId = null, lastSnapshot = null, isAnimating = false, animState = null, liveTurn = null;
   const escHtml = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const toolIcon = (k, n) => { const s = ((k||"")+(n||"")).toLowerCase(); return s.includes("read")||s.includes("view") ? "📖" : s.includes("grep")||s.includes("search")||s.includes("find") ? "🔍" : s.includes("web")||s.includes("fetch") ? "🌐" : "🔧"; };
 
@@ -323,33 +323,72 @@
   const updatePill = () => { const l = getSelLabel(); if (l) { ctxPill.textContent = `✂️ ${l} (${texInput.selectionEnd - texInput.selectionStart} chars)`; ctxPill.classList.add("sel"); } else { ctxPill.textContent = `📄 Full document (${texInput.value.length} chars)`; ctxPill.classList.remove("sel"); } };
   texInput.addEventListener("keyup", updatePill); texInput.addEventListener("mouseup", updatePill);
 
+  function findFlexibleSpan(doc, needle) {
+    if (!needle) return null;
+    let idx = doc.indexOf(needle);
+    if (idx !== -1) return { from: idx, to: idx + needle.length };
+    const trimmed = needle.trim();
+    if (!trimmed) return null;
+    idx = doc.indexOf(trimmed);
+    if (idx !== -1) return { from: idx, to: idx + trimmed.length };
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    if (tokens.length > 0 && tokens.length <= 200) {
+      const pattern = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+      try { const m = new RegExp(pattern).exec(doc); if (m) return { from: m.index, to: m.index + m[0].length }; } catch (e) {}
+    }
+    return null;
+  }
+
+  function locateEditInStudio(edit) {
+    const doc = texInput.value;
+    const span = findFlexibleSpan(doc, edit.replacement) || findFlexibleSpan(doc, edit.target);
+    if (!span) return addMsg("system", "This snippet is no longer present in the document.");
+    texInput.scrollTo({ top: Math.max(0, (doc.slice(0, span.from).split("\n").length - 1) * 20.6 - texInput.clientHeight * 0.38), behavior: "smooth" });
+    animState = { mode: "flash", start: span.from, end: span.to }; renderEditor();
+    setTimeout(() => { if (!isAnimating) { animState = null; renderEditor(); } }, 1400);
+  }
+
   async function animateSingleEdit(edit) {
     const doc = texInput.value;
-    let from = doc.indexOf(edit.target);
-    if (from === -1) { const st = (edit.target || "").trim(); from = doc.indexOf(st); if (from === -1) return false; edit = { ...edit, target: st }; }
-    const to = from + edit.target.length;
+    const span = findFlexibleSpan(doc, edit.target);
+    if (!span) {
+      const repSpan = findFlexibleSpan(doc, edit.replacement);
+      if (repSpan) { locateEditInStudio(edit); return { applied: false, alreadyApplied: true }; }
+      return { applied: false, alreadyApplied: false };
+    }
+    const from = span.from, to = span.to, matchedStr = doc.slice(from, to);
     texInput.scrollTo({ top: Math.max(0, (doc.slice(0, from).split("\n").length - 1) * 20.6 - texInput.clientHeight * 0.38), behavior: "smooth" });
     liveBannerTxt.textContent = edit.reason ? `ACP Editing: ${edit.reason}` : "ACP Editing..."; liveBanner.classList.add("show");
     animState = { mode: "del", start: from, end: to }; renderEditor(); await sleep(440);
     const prefix = texInput.value.slice(0, from), suffix = texInput.value.slice(to);
-    let rem = edit.target.length; const delStep = Math.ceil(rem / Math.min(7, Math.max(1, Math.ceil(rem / 35))));
-    while (rem > 0) { rem = Math.max(0, rem - delStep); texInput.value = prefix + edit.target.slice(0, rem) + suffix; animState = { mode: "del", start: from, end: from + rem }; renderEditor(); await sleep(24); }
+    let rem = matchedStr.length; const delStep = Math.ceil(rem / Math.min(7, Math.max(1, Math.ceil(rem / 35))));
+    while (rem > 0) { rem = Math.max(0, rem - delStep); texInput.value = prefix + matchedStr.slice(0, rem) + suffix; animState = { mode: "del", start: from, end: from + rem }; renderEditor(); await sleep(24); }
     const rep = edit.replacement || "", frameMs = 18, chunk = Math.max(1, Math.ceil(rep.length / Math.max(1, Math.round(Math.min(1300, Math.max(380, rep.length * 9)) / frameMs))));
     for (let w = 0; w < rep.length; ) { w = Math.min(rep.length, w + chunk); texInput.value = prefix + rep.slice(0, w) + suffix; animState = { mode: "ins", start: from, end: from + w }; renderEditor(); await sleep(frameMs); }
     animState = { mode: "flash", start: from, end: from + rep.length }; renderEditor(); await sleep(400);
-    return true;
+    return { applied: true, alreadyApplied: false };
   }
 
   async function applyEditsAnimated(edits, msgId) {
-    if (isAnimating) return; isAnimating = true; lastSnapshot = texInput.value; const appliedIds = [];
+    if (isAnimating) return; isAnimating = true; lastSnapshot = texInput.value; const appliedIds = [], alreadyIds = [];
     try {
-      for (const e of edits) { if (await animateSingleEdit(e)) appliedIds.push(e.id); await sleep(150); }
+      for (const e of edits) {
+        const r = await animateSingleEdit(e);
+        if (r.applied) { e.applied = true; appliedIds.push(e.id); }
+        else if (r.alreadyApplied) { e.applied = true; alreadyIds.push(e.id); }
+        await sleep(150);
+      }
       liveBanner.classList.remove("show"); setTimeout(() => { if (!isAnimating) { animState = null; renderEditor(); } }, 1100);
+      const doneIds = appliedIds.concat(alreadyIds);
+      if (doneIds.length && msgId && wsReady) ws.send(JSON.stringify({ action: "mark_applied", sessionId: currentSessionId, msgId, editIds: doneIds }));
       if (appliedIds.length) {
-        if (msgId && wsReady) ws.send(JSON.stringify({ action: "mark_applied", sessionId: currentSessionId, msgId, editIds: appliedIds }));
         addMsg("system", `✨ Applied ${appliedIds.length}/${edits.length} edit(s), recompiling...`);
         await saveAndCompile();
         if (chkAutoOL.checked) syncToOverleaf(true);
+      } else if (alreadyIds.length) {
+        addMsg("system", "✅ Edit is already applied in the editor (highlighted).");
+      } else {
+        addMsg("system", "⚠️ Original text was modified manually and could not be matched.");
       }
     } finally { liveBanner.classList.remove("show"); isAnimating = false; }
   }
@@ -397,16 +436,23 @@
     html += `<div>${escHtml(m.reply || "").replace(/\n/g, "<br>")}</div>`;
     const meta = [m.elapsed ? `⚡ ${m.elapsed}s` : "", tools.length ? `🔧 ${tools.length} tool(s)` : "", edits.length ? `✏️ ${edits.length} edit(s)` : "", m.modelId || ""].filter(Boolean);
     if (meta.length) html += `<div class="meta-line">${escHtml(meta.join(" · "))}</div>`;
-    edits.forEach((e, idx) => { html += `<div class="diff-card"><div class="diff-h"><span>Edit #${idx + 1}${e.line > 0 ? ` · L${e.line}` : ""}</span><span style="color:#1d4ed8;">${escHtml(e.reason || "")}</span></div><div class="diff-b"><div class="d-del">- ${escHtml(e.target)}</div><div class="d-add">+ ${escHtml(e.replacement)}</div></div><div class="diff-act"><button class="btn-one${e.applied ? " done" : ""}" data-i="${idx}">${e.applied ? "✅ Applied" : "✨ Animate Apply"}</button></div></div>`; });
+    const singleMode = edits.length === 1;
+    edits.forEach((e, idx) => { const bt = e.applied ? "✅ Applied · Locate" : (singleMode ? "✨ Animate Apply + Compile" : "✨ Apply Only This"); html += `<div class="diff-card"><div class="diff-h"><span>Edit #${idx + 1}${e.line > 0 ? ` · L${e.line}` : ""}</span><span style="color:#1d4ed8;">${escHtml(e.reason || "")}</span></div><div class="diff-b"><div class="d-del">- ${escHtml(e.target)}</div><div class="d-add">+ ${escHtml(e.replacement)}</div></div><div class="diff-act"><button class="btn-one${e.applied ? " done" : ""}" data-i="${idx}">${bt}</button></div></div>`; });
     const allApplied = edits.length > 0 && edits.every((e) => e.applied);
-    if (edits.length) html += `<button class="btn-all">${allApplied ? "✅ All applied (replay)" : `⚡ Animate Apply All (${edits.length}) + Compile`}</button>`;
+    if (edits.length > 1) html += `<button class="btn-all">${allApplied ? `✅ All ${edits.length} edits applied` : `⚡ Apply All (${edits.length}) + Compile`}</button>`;
     box.innerHTML = html;
-    box.querySelectorAll("[data-i]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; await applyEditsAnimated([edits[parseInt(b.getAttribute("data-i"), 10)]], m.id); b.disabled = false; b.classList.add("done"); b.textContent = "✅ Applied"; }));
+    const refreshBtns = () => {
+      box.querySelectorAll("[data-i]").forEach((b) => { const i = parseInt(b.getAttribute("data-i"), 10); if (edits[i] && edits[i].applied) { b.classList.add("done"); b.textContent = "✅ Applied · Locate"; } });
+      const ab = box.querySelector(".btn-all"); if (ab && edits.every((e) => e.applied)) { ab.textContent = `✅ All ${edits.length} edits applied`; ab.style.background = "#64748b"; }
+    };
+    const singleBtns = Array.from(box.querySelectorAll("[data-i]"));
+    singleBtns.forEach((b) => b.addEventListener("click", async () => { const i = parseInt(b.getAttribute("data-i"), 10); if (edits[i].applied) { locateEditInStudio(edits[i]); return; } b.disabled = true; await applyEditsAnimated([edits[i]], m.id); b.disabled = false; refreshBtns(); }));
     const allBtn = box.querySelector(".btn-all");
     if (allBtn) {
-      allBtn.addEventListener("click", async () => { allBtn.disabled = true; await applyEditsAnimated(edits, m.id); allBtn.disabled = false; allBtn.textContent = "✅ All applied (replay)"; });
-      if (allowAuto && chkAutoApply.checked && !allApplied) setTimeout(() => { if (!allBtn.disabled) allBtn.click(); }, 250);
+      if (allApplied) allBtn.style.background = "#64748b";
+      allBtn.addEventListener("click", async () => { const pend = edits.filter((e) => !e.applied); if (!pend.length) { locateEditInStudio(edits[0]); return; } allBtn.disabled = true; await applyEditsAnimated(pend, m.id); allBtn.disabled = false; refreshBtns(); });
     }
+    if (allowAuto && chkAutoApply.checked && edits.length > 0 && !allApplied) setTimeout(() => { if (allBtn && !allBtn.disabled) allBtn.click(); else if (singleBtns[0] && !singleBtns[0].disabled) singleBtns[0].click(); }, 250);
     msgsBox.scrollTop = msgsBox.scrollHeight;
   }
 
@@ -415,17 +461,29 @@
     return { box, st: box.querySelector(".lst"), tw: box.querySelector(".thought-det"), tp: box.querySelector(".thought-body"), tc: box.querySelector(".tcnt"), tools: box.querySelector(".tools-wrap"), toolEls: {}, thoughtBuf: "", toolCount: 0 };
   }
 
+  function scheduleReconnect(ms = 2000) { if (!reconnectTimer) reconnectTimer = setTimeout(() => { reconnectTimer = null; connectACP(); }, ms); }
+
   function connectACP() {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     ws = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`);
-    ws.onopen = () => { acpBadge.textContent = "ACP v1"; };
-    ws.onclose = () => { wsReady = false; acpBadge.textContent = "Reconnecting..."; setTimeout(connectACP, 3000); };
+    ws.onopen = () => {
+      acpBadge.textContent = "ACP v1";
+      if (pingTimer) clearInterval(pingTimer);
+      pingTimer = setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) try { ws.send(JSON.stringify({ action: "ping" })); } catch (e) {} }, 25000);
+    };
+    ws.onclose = () => { if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } wsReady = false; acpBadge.textContent = "Reconnecting..."; scheduleReconnect(2000); };
+    ws.onerror = () => { try { ws.close(); } catch (e) {} };
     ws.onmessage = (ev) => {
       const d = JSON.parse(ev.data);
+      if (d.type === "pong") return;
       if (d.type === "ready" || d.type === "session_reset" || d.type === "session_switched") {
         wsReady = true; acpBadge.textContent = "ACP v1 Live";
         if (d.proxy) applyProxyState(d.proxy);
         if (Array.isArray(d.availableModels) && d.availableModels.length) modelSel.innerHTML = d.availableModels.map((m) => `<option value="${escHtml(m.modelId)}" ${m.modelId === d.currentModelId ? "selected" : ""}>${escHtml(m.name || m.modelId)}</option>`).join("");
-        updateSessions(d.sessions, d.sessionId); renderHistory(d.messages || []);
+        updateSessions(d.sessions, d.sessionId);
+        const msgs = d.messages || [], sig = `${d.sessionId || ""}:${msgs.length}`;
+        if (d.type !== "ready" || (!liveTurn && sig !== lastRenderedSig)) { lastRenderedSig = sig; renderHistory(msgs); }
       } else if (d.type === "proxy_state") {
         applyProxyState(d.proxy);
       } else if (d.type === "proxy_test_result") {
