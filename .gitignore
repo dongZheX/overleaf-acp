@@ -1,0 +1,33 @@
+# Environment & secrets
+.env
+.env.local
+.overleaf.env
+.credentials
+.studio_secret
+.generated_password
+*.secret
+
+# Runtime data & persistent chat history
+data/
+history/
+_build_tmp/
+chat_history.json
+acp_stderr.log
+
+# LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.xdv
+
+# Python / OS / Editor
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+.ipynb_checkpoints/

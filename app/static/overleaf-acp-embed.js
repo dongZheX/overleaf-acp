@@ -1,0 +1,604 @@
+/* Overleaf ACP Copilot — Native Overleaf CE Embed (Direct WS · ZERO Nginx Reverse Proxy)
+ * Features: Official ACP v1 streaming, persistent history, collapsible thoughts & tool-call cards,
+ * interactive permission prompts, CodeMirror 6 live editing animations, Enter=Send / Shift+Enter=Newline.
+ */
+(function () {
+  "use strict";
+
+  const pidMatch = window.location.pathname.match(/^\/project\/([0-9a-f]{16,})/i);
+  if (!pidMatch) return;
+  if (document.getElementById("acp-copilot-fab")) return;
+
+  // Keep Overleaf's File Outline & PDF.js Document Outline sidebar closed after recompiles
+  try { localStorage.setItem(`file_outline.expanded.${pidMatch[1]}`, "false"); } catch (e) {}
+
+  const ACP_PORT = window.__OVERLEAF_ACP_PORT__ || 8885;
+  const WS_URL = `${location.protocol === "https:" ? "wss" : "ws"}://${location.hostname}:${ACP_PORT}/ws`;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  let ws = null;
+  let wsConnected = false;
+  let currentSessionId = null;
+  let lastSnapshotBeforeApply = null;
+  let isApplying = false;
+  let liveTurn = null;
+
+  const style = document.createElement("style");
+  style.textContent = `
+.pdfjs-viewer #sidebarContainer, .pdfjs-viewer #viewsManager, .pdfjs-viewer .viewsManager,
+[class*="outline-pane"], [class*="file-outline"] { display: none !important; }
+.pdfjs-viewer #viewerContainer { inset-inline-start: 0 !important; left: 0 !important; }
+
+#acp-copilot-fab {
+  position: fixed; right: 22px; bottom: 22px; z-index: 99990;
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 10px 16px; border: 1px solid rgba(29, 78, 216, 0.28); border-radius: 999px;
+  background: linear-gradient(135deg, #1b2230 0%, #1d4ed8 100%); color: #fff;
+  font-family: -apple-system, BlinkMacSystemFont, "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  font-size: 13px; font-weight: 600;
+  box-shadow: 0 10px 28px rgba(27, 34, 48, 0.28); cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease; user-select: none;
+}
+#acp-copilot-fab:hover { transform: translateY(-2px) scale(1.02); box-shadow: 0 14px 34px rgba(29, 78, 216, 0.38); }
+#acp-copilot-fab .acp-dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; transition: background 0.2s; }
+#acp-copilot-fab .acp-dot.online { background: #34d399; box-shadow: 0 0 0 0 rgba(52,211,153,.7); animation: acpPulse 2.2s infinite; }
+@keyframes acpPulse { 0%{box-shadow:0 0 0 0 rgba(52,211,153,.75)} 70%{box-shadow:0 0 0 8px rgba(52,211,153,0)} 100%{box-shadow:0 0 0 0 rgba(52,211,153,0)} }
+
+#acp-copilot-drawer {
+  position: fixed; top: 48px; right: 14px; bottom: 14px; width: 450px; max-width: calc(100vw - 28px);
+  z-index: 99995; display: flex; flex-direction: column; border-radius: 14px;
+  background: rgba(252, 251, 248, 0.98); backdrop-filter: blur(16px);
+  border: 1px solid rgba(27, 34, 48, 0.14); box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24);
+  font-family: -apple-system, BlinkMacSystemFont, "Noto Sans CJK SC", "Segoe UI", sans-serif; color: #1b2230;
+  transform: translateX(490px); opacity: 0; pointer-events: none;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease; overflow: hidden;
+}
+#acp-copilot-drawer.open { transform: translateX(0); opacity: 1; pointer-events: auto; }
+.acp-h { display:flex; align-items:center; justify-content:space-between; padding:10px 14px; background:linear-gradient(135deg,#1b2230 0%,#24344d 100%); color:#fff; }
+.acp-hl { display:flex; align-items:center; gap:7px; }
+.acp-title { font-size:14px; font-weight:700; }
+.acp-badge { font-size:10px; font-weight:600; padding:2px 7px; border-radius:999px; background:rgba(52,211,153,.18); color:#6ee7b7; border:1px solid rgba(52,211,153,.35); }
+.acp-badge.off { background:rgba(245,158,11,.2); color:#fcd34d; border-color:rgba(245,158,11,.4); }
+.acp-ibtn { background:rgba(255,255,255,.12); color:#e2e8f0; border:none; border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; }
+.acp-ibtn:hover { background:rgba(255,255,255,.24); color:#fff; }
+.acp-sbar { display:flex; align-items:center; gap:6px; padding:6px 12px; background:#ebe6dc; border-bottom:1px solid #dcd6ca; font-size:11px; }
+.acp-ssel { flex:1; min-width:0; border:1px solid #cbd5e1; border-radius:6px; padding:3px 7px; font-size:11.5px; background:#fff; color:#1e293b; font-weight:500; }
+.acp-bar { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 12px; background:#f4f1ea; border-bottom:1px solid #e2ddd3; font-size:11px; }
+.acp-pill { display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:999px; background:#fff; border:1px solid #cbd5e1; color:#334155; font-weight:500; max-width:210px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.acp-pill.sel { background:#eff4ff; border-color:#93c5fd; color:#1d4ed8; }
+.acp-mbtn { padding:3px 8px; border-radius:6px; border:1px solid #cbd5e1; background:#fff; color:#334155; font-size:11px; font-weight:600; cursor:pointer; }
+.acp-mbtn:hover { border-color:#1d4ed8; color:#1d4ed8; background:#eff4ff; }
+.acp-presets { display:flex; flex-wrap:wrap; gap:5px; padding:7px 12px 6px; background:#fcfbf8; border-bottom:1px solid #ece8df; }
+.acp-chip { padding:4px 9px; border-radius:999px; border:1px solid #dbe2ec; background:#fff; color:#334155; font-size:11px; font-weight:500; cursor:pointer; transition:all .15s; }
+.acp-chip:hover { border-color:#1d4ed8; color:#1d4ed8; background:#eff4ff; transform:translateY(-1px); }
+.acp-msgs { flex:1; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:10px; }
+.acp-msg { padding:10px 12px; border-radius:10px; font-size:12.5px; line-height:1.55; animation:acpIn .2s ease; }
+@keyframes acpIn { from{opacity:0;transform:translateY(5px)} to{opacity:1;transform:translateY(0)} }
+.acp-msg.user { align-self:flex-end; max-width:90%; background:#1d4ed8; color:#fff; border-bottom-right-radius:3px; }
+.acp-msg.user .acp-stag { display:inline-block; font-size:10px; background:rgba(255,255,255,.18); padding:1px 6px; border-radius:4px; margin-bottom:4px; }
+.acp-msg.assistant { align-self:stretch; background:#fff; border:1px solid #e2e8f0; color:#1e293b; box-shadow:0 2px 6px rgba(15,23,42,.04); }
+.acp-msg.system { align-self:stretch; background:#eff4ff; border:1px solid #bfdbfe; color:#1e40af; font-size:11.8px; }
+.acp-think { display:flex; align-items:center; gap:8px; color:#1d4ed8; font-weight:600; font-size:12px; margin-bottom:6px; }
+.acp-spin { width:13px; height:13px; border:2px solid rgba(29,78,216,.2); border-top-color:#1d4ed8; border-radius:50%; animation:acpSpin .75s linear infinite; flex-shrink:0; }
+@keyframes acpSpin { to{transform:rotate(360deg)} }
+.acp-tdet { margin-bottom:7px; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; overflow:hidden; }
+.acp-tdet summary { cursor:pointer; padding:5px 9px; font-size:11px; font-weight:600; color:#475569; list-style:none; display:flex; justify-content:space-between; user-select:none; }
+.acp-tdet summary::-webkit-details-marker { display:none; }
+.acp-tbody { padding:6px 9px 8px; border-top:1px solid #e2e8f0; font-size:11.2px; color:#64748b; white-space:pre-wrap; word-break:break-word; max-height:160px; overflow-y:auto; line-height:1.48; }
+.acp-tools { display:flex; flex-direction:column; gap:5px; margin-bottom:8px; }
+.acp-tool { border:1px solid #dbe2ec; border-radius:8px; background:#fafbfc; overflow:hidden; }
+.acp-tool summary { cursor:pointer; padding:5px 8px; font-size:11.2px; display:flex; align-items:center; justify-content:space-between; gap:6px; list-style:none; user-select:none; background:#f1f5f9; }
+.acp-tool summary::-webkit-details-marker { display:none; }
+.acp-tl { display:flex; align-items:center; gap:5px; min-width:0; overflow:hidden; }
+.acp-tn { font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10.5px; font-weight:700; color:#1d4ed8; background:#eff4ff; padding:1px 5px; border-radius:4px; flex-shrink:0; }
+.acp-tt { color:#334155; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.acp-ts { font-size:10px; font-weight:700; padding:1px 6px; border-radius:999px; flex-shrink:0; }
+.acp-ts.run { background:#dbeafe; color:#1d4ed8; } .acp-ts.ok { background:#dcfce7; color:#15803d; } .acp-ts.err { background:#fee2e2; color:#b91c1c; }
+.acp-tb { padding:6px 8px; border-top:1px solid #e2e8f0; font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10.5px; line-height:1.42; color:#334155; max-height:180px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+.acp-tsec { font-size:10px; font-weight:700; color:#64748b; text-transform:uppercase; margin:3px 0 2px; }
+.acp-diff { margin-top:8px; border:1px solid #dbe2ec; border-radius:8px; overflow:hidden; background:#fafbfc; }
+.acp-dh { display:flex; justify-content:space-between; padding:6px 9px; background:#f1f5f9; border-bottom:1px solid #e2e8f0; font-size:11px; font-weight:600; color:#334155; gap:6px; }
+.acp-db { padding:7px 9px; font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:11px; line-height:1.45; max-height:175px; overflow-y:auto; word-break:break-all; white-space:pre-wrap; }
+.acp-del { background:#fee2e2; color:#991b1b; text-decoration:line-through; padding:3px 6px; border-radius:4px; margin-bottom:4px; border-left:3px solid #dc2626; }
+.acp-add { background:#dcfce7; color:#166534; padding:3px 6px; border-radius:4px; border-left:3px solid #16a34a; }
+.acp-da { display:flex; gap:6px; padding:6px 9px; background:#fff; border-top:1px solid #e2e8f0; }
+.acp-bone { flex:1; padding:6px 10px; border:none; border-radius:6px; background:linear-gradient(135deg,#0f766e 0%,#10b981 100%); color:#fff; font-size:11.5px; font-weight:600; cursor:pointer; }
+.acp-bone.done { background:#64748b; } .acp-bone:disabled { background:#94a3b8; cursor:default; }
+.acp-ball { width:100%; margin-top:8px; padding:8px 12px; border:none; border-radius:8px; background:linear-gradient(135deg,#1d4ed8 0%,#0f766e 100%); color:#fff; font-size:12.5px; font-weight:700; cursor:pointer; box-shadow:0 4px 12px rgba(29,78,216,.22); }
+.acp-meta { font-size:10.5px; color:#64748b; margin-top:5px; }
+.acp-in { padding:10px 12px 12px; background:#fff; border-top:1px solid #e2ddd3; }
+.acp-irow { display:flex; gap:8px; align-items:flex-end; }
+#acp-prompt { flex:1; min-height:52px; max-height:130px; resize:vertical; padding:8px 10px; border:1px solid #cbd5e1; border-radius:9px; font-size:12.5px; font-family:inherit; background:#fcfbf8; color:#0f172a; outline:none; }
+#acp-prompt:focus { border-color:#1d4ed8; box-shadow:0 0 0 3px rgba(29,78,216,.12); background:#fff; }
+#acp-send { padding:9px 14px; height:38px; border:none; border-radius:9px; background:#1d4ed8; color:#fff; font-size:12.5px; font-weight:600; cursor:pointer; }
+#acp-send:disabled { background:#94a3b8; cursor:wait; }
+.acp-ctrl { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:7px; font-size:11px; color:#64748b; }
+.acp-ctrl label { display:inline-flex; align-items:center; gap:4px; margin:0; cursor:pointer; }
+.acp-ctrl select { border:1px solid #cbd5e1; border-radius:5px; padding:2px 5px; font-size:11px; background:#fff; color:#334155; max-width:165px; }
+
+.acp-ov { position:fixed; pointer-events:none; z-index:99985; border-radius:4px; transition:all .1s ease-out; }
+.acp-scan { background:linear-gradient(90deg,rgba(245,158,11,.14) 0%,rgba(245,158,11,.46) 50%,rgba(239,68,68,.24) 100%); border:1px solid rgba(239,68,68,.55); box-shadow:0 0 18px rgba(245,158,11,.35); animation:acpScan .42s ease-in-out; }
+@keyframes acpScan { 0%{opacity:0;transform:scaleX(.2);transform-origin:left} 50%{opacity:1;transform:scaleX(1)} 100%{opacity:.8} }
+.acp-caret { width:3px; background:linear-gradient(180deg,#10b981 0%,#1d4ed8 100%); box-shadow:0 0 12px 3px rgba(16,185,129,.8); border-radius:2px; animation:acpGlow .42s ease-in-out infinite alternate; }
+@keyframes acpGlow { from{opacity:.85;transform:scaleY(1)} to{opacity:1;transform:scaleY(1.14)} }
+.acp-flash { background:linear-gradient(90deg,rgba(16,185,129,.30) 0%,rgba(52,211,153,.16) 70%,rgba(16,185,129,0) 100%); border-left:3px solid #10b981; animation:acpFlash 1.25s cubic-bezier(.22,1,.36,1) forwards; }
+@keyframes acpFlash { 0%{opacity:1} 55%{opacity:.85} 100%{opacity:0} }
+.acp-fbadge { position:fixed; z-index:99988; pointer-events:none; padding:4px 10px; border-radius:999px; background:linear-gradient(135deg,#1b2230 0%,#0f766e 100%); color:#fff; font-size:11px; font-weight:600; box-shadow:0 8px 20px rgba(15,118,110,.35); display:inline-flex; align-items:center; gap:6px; animation:acpIn .18s ease; }
+`;
+  document.head.appendChild(style);
+
+  function getEditorView() {
+    const cmContent = document.querySelector(".cm-content");
+    if (cmContent && cmContent.cmView && cmContent.cmView.view) return cmContent.cmView.view;
+    const cmEditor = document.querySelector(".cm-editor");
+    if (cmEditor && cmEditor.cmView && cmEditor.cmView.view) return cmEditor.cmView.view;
+    const cmLine = document.querySelector(".cm-line");
+    if (cmLine && cmLine.cmView) {
+      let cur = cmLine.cmView;
+      while (cur && !cur.view && cur.parent) cur = cur.parent;
+      if (cur && cur.view) return cur.view;
+    }
+    return null;
+  }
+
+  function getDocAndSelection() {
+    const view = getEditorView();
+    if (!view) return null;
+    const doc = view.state.doc.toString();
+    const sel = view.state.selection.main;
+    const selText = sel.to > sel.from ? doc.slice(sel.from, sel.to) : "";
+    const startLine = view.state.doc.lineAt(sel.from).number;
+    const endLine = view.state.doc.lineAt(sel.to).number;
+    return { view, doc, selText, from: sel.from, to: sel.to, startLine, endLine, selLabel: selText.trim() ? `L${startLine}-L${endLine}` : "" };
+  }
+
+  function triggerRecompile() {
+    const btn =
+      document.querySelector(".btn-recompile") ||
+      document.querySelector('button[aria-label*="Recompile"]') ||
+      document.querySelector('button[aria-label*="Compile"]') ||
+      Array.from(document.querySelectorAll("button")).find((b) => /recompile|重新编译|编译/i.test((b.textContent || "").trim()));
+    if (btn && !btn.disabled) { btn.click(); return true; }
+    const view = getEditorView();
+    if (view && view.contentDOM) view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    return false;
+  }
+
+  function escapeHtml(s) {
+    return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function toolKindIcon(kind, name) {
+    const k = (kind || "").toLowerCase(), n = (name || "").toLowerCase();
+    if (k === "read" || n.includes("read") || n.includes("view")) return "📖";
+    if (k === "search" || n.includes("grep") || n.includes("find") || n.includes("search")) return "🔍";
+    if (k === "fetch" || n.includes("web") || n.includes("http")) return "🌐";
+    return "🔧";
+  }
+
+  function renderToolCardHtml(t) {
+    const st = (t.status || "in_progress").toLowerCase();
+    const stCls = st === "completed" ? "ok" : (st === "failed" || st === "error" ? "err" : "run");
+    const stText = st === "completed" ? "✓ Done" : (st === "failed" || st === "error" ? "✕ Failed" : "⏳ Running");
+    const argsStr = t.args && Object.keys(t.args).length ? JSON.stringify(t.args, null, 2) : "";
+    const outStr = t.output || "";
+    return `
+      <details class="acp-tool" data-tid="${escapeHtml(t.toolCallId || "")}">
+        <summary>
+          <span class="acp-tl">
+            <span>${toolKindIcon(t.kind, t.name)}</span>
+            <span class="acp-tn">${escapeHtml(t.name || "tool")}</span>
+            <span class="acp-tt">${escapeHtml(t.title || "")}</span>
+          </span>
+          <span class="acp-ts ${stCls}">${stText}</span>
+        </summary>
+        <div class="acp-tb">
+          ${argsStr ? `<div class="acp-tsec">Args</div>${escapeHtml(argsStr)}` : ""}
+          ${outStr ? `<div class="acp-tsec">Output</div>${escapeHtml(outStr)}` : (!argsStr ? "(No details)" : "")}
+        </div>
+      </details>`;
+  }
+
+  function createOv(cls, rect) {
+    const el = document.createElement("div");
+    el.className = "acp-ov " + cls;
+    el.style.left = rect.left + "px"; el.style.top = rect.top + "px";
+    el.style.width = Math.max(rect.width, 6) + "px"; el.style.height = Math.max(rect.height, 16) + "px";
+    document.body.appendChild(el);
+    return el;
+  }
+
+  function showLiveBadge(text, rect) {
+    const old = document.getElementById("acp-live-b"); if (old) old.remove();
+    const b = document.createElement("div");
+    b.id = "acp-live-b"; b.className = "acp-fbadge";
+    b.innerHTML = `<span class="acp-spin" style="border-color:rgba(255,255,255,.3);border-top-color:#6ee7b7;width:11px;height:11px;"></span><span>${escapeHtml(text)}</span>`;
+    b.style.top = Math.max(54, rect.top - 30) + "px";
+    b.style.left = Math.min(window.innerWidth - 480, Math.max(20, rect.left)) + "px";
+    document.body.appendChild(b);
+  }
+  function hideLiveBadge() { const old = document.getElementById("acp-live-b"); if (old) old.remove(); }
+
+  async function animateSingleEdit(view, edit) {
+    const doc = view.state.doc.toString();
+    let from = doc.indexOf(edit.target);
+    if (from === -1) {
+      const stripped = (edit.target || "").trim();
+      from = doc.indexOf(stripped);
+      if (from === -1) return { applied: false };
+      edit = { ...edit, target: stripped };
+    }
+    const to = from + edit.target.length;
+
+    view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+    await sleep(140);
+
+    const edRect = view.scrollDOM.getBoundingClientRect();
+    const cStart = view.coordsAtPos(from) || { left: edRect.left + 40, top: edRect.top + 80, bottom: edRect.top + 98 };
+    const cEnd = view.coordsAtPos(Math.min(to, from + 180)) || cStart;
+    const scanRect = { left: edRect.left + 4, top: Math.max(edRect.top, cStart.top - 2), width: edRect.width - 14, height: Math.min(Math.max(22, cEnd.bottom - cStart.top + 4), 110) };
+
+    showLiveBadge(edit.reason ? `ACP Editing: ${edit.reason}` : "ACP Editing...", scanRect);
+    const scan = createOv("acp-scan", scanRect);
+    await sleep(380); scan.remove();
+
+    let rem = to - from;
+    const delStep = Math.ceil(rem / Math.min(6, Math.max(1, Math.ceil(rem / 40))));
+    while (rem > 0) {
+      const cut = Math.min(rem, delStep);
+      view.dispatch({ changes: { from: from + rem - cut, to: from + rem, insert: "" } });
+      rem -= cut;
+      await sleep(22);
+    }
+
+    const rep = edit.replacement || "";
+    const caret = createOv("acp-caret", { left: cStart.left, top: cStart.top, width: 3, height: Math.max(18, cStart.bottom - cStart.top) });
+    const targetMs = Math.min(1250, Math.max(360, rep.length * 8));
+    const frameMs = 18;
+    const chunkSize = Math.max(1, Math.ceil(rep.length / Math.max(1, Math.round(targetMs / frameMs))));
+
+    let curPos = from;
+    for (let i = 0; i < rep.length; i += chunkSize) {
+      const piece = rep.slice(i, i + chunkSize);
+      view.dispatch({ changes: { from: curPos, to: curPos, insert: piece }, selection: { anchor: curPos + piece.length } });
+      curPos += piece.length;
+      const cNow = view.coordsAtPos(curPos);
+      if (cNow) { caret.style.left = cNow.left + "px"; caret.style.top = cNow.top + "px"; caret.style.height = Math.max(18, cNow.bottom - cNow.top) + "px"; }
+      await sleep(frameMs);
+    }
+    caret.remove();
+
+    const cNewStart = view.coordsAtPos(from) || cStart;
+    const cNewEnd = view.coordsAtPos(curPos) || cNewStart;
+    const flash = createOv("acp-flash", { left: edRect.left + 4, top: Math.max(edRect.top, cNewStart.top - 2), width: edRect.width - 14, height: Math.min(Math.max(22, cNewEnd.bottom - cNewStart.top + 6), 130) });
+    setTimeout(() => flash.remove(), 1300);
+    return { applied: true };
+  }
+
+  async function applyEditsWithAnimation(edits, msgId, autoCompile = true, autoSync = true) {
+    if (isApplying) return;
+    const view = getEditorView();
+    if (!view) return addMessage("system", "Open a .tex file in the editor first.");
+    isApplying = true;
+    lastSnapshotBeforeApply = view.state.doc.toString();
+    const appliedIds = [];
+    try {
+      for (const e of edits) {
+        const r = await animateSingleEdit(view, e);
+        if (r.applied) appliedIds.push(e.id);
+        await sleep(160);
+      }
+      hideLiveBadge();
+      if (appliedIds.length > 0) {
+        if (msgId && wsConnected) ws.send(JSON.stringify({ action: "mark_applied", sessionId: currentSessionId, msgId, editIds: appliedIds }));
+        if (autoCompile) { await sleep(180); triggerRecompile(); }
+        if (autoSync && wsConnected) ws.send(JSON.stringify({ action: "sync_disk", content: view.state.doc.toString(), compile_pdf: true }));
+        addMessage("system", `✨ Applied ${appliedIds.length}/${edits.length} edit(s)${autoCompile ? " + triggered recompile" : ""}.`);
+      } else {
+        addMessage("system", "Could not match target text (it may have been edited). Please retry.");
+      }
+    } finally {
+      hideLiveBadge();
+      isApplying = false;
+    }
+  }
+
+  function undoLastApply() {
+    if (!lastSnapshotBeforeApply) return addMessage("system", "No ACP edit snapshot to undo.");
+    const view = getEditorView(); if (!view) return;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: lastSnapshotBeforeApply } });
+    lastSnapshotBeforeApply = null;
+    triggerRecompile();
+    addMessage("system", "↩ Restored previous snapshot and recompiled.");
+  }
+
+  const fab = document.createElement("button");
+  fab.id = "acp-copilot-fab";
+  fab.innerHTML = `<span class="acp-dot" id="acp-dot"></span><span>ACP Copilot ✦</span>`;
+  document.body.appendChild(fab);
+
+  const drawer = document.createElement("aside");
+  drawer.id = "acp-copilot-drawer";
+  drawer.innerHTML = `
+    <div class="acp-h">
+      <div class="acp-hl"><span class="acp-title">Overleaf ACP Copilot</span><span class="acp-badge off" id="acp-badge">Connecting...</span></div>
+      <div style="display:flex;gap:5px;">
+        <button class="acp-ibtn" id="acp-new" title="New session (archives history)">+ New</button>
+        <button class="acp-ibtn" id="acp-undo" title="Undo last animated edit">↩ Undo</button>
+        <button class="acp-ibtn" id="acp-close">✕</button>
+      </div>
+    </div>
+    <div class="acp-sbar"><span>📜 History</span><select class="acp-ssel" id="acp-ssel"><option value="">Current session</option></select></div>
+    <div class="acp-bar">
+      <span class="acp-pill" id="acp-ctx">📄 Full document</span>
+      <div style="display:flex;gap:5px;">
+        <button class="acp-mbtn" id="acp-pull">↓ Pull Disk</button>
+        <button class="acp-mbtn" id="acp-push">↑ Save Disk</button>
+      </div>
+    </div>
+    <div class="acp-presets">
+      <button class="acp-chip" data-p="Polish the selected text (or full document) to sound concise, technical, and natural while preserving all metrics and LaTeX syntax.">✨ Polish</button>
+      <button class="acp-chip" data-p="Tighten the 1-2 most verbose bullets by ~1 line each without losing key achievements so the document fits cleanly within its page budget.">✂️ Tighten</button>
+      <button class="acp-chip" data-p="Review this document critically as a senior hiring manager / reviewer and propose concrete phrasing improvements.">🔍 Critique</button>
+      <button class="acp-chip" data-p="Check for LaTeX syntax issues, unescaped %, spacing, and formatting consistency, and fix any defects.">🛠 Lint LaTeX</button>
+    </div>
+    <div class="acp-msgs" id="acp-msgs"></div>
+    <div class="acp-in">
+      <div class="acp-irow">
+        <textarea id="acp-prompt" placeholder="Ask ACP Copilot to edit or review... (Enter to send, Shift+Enter for newline)"></textarea>
+        <button id="acp-send">Send</button>
+      </div>
+      <div class="acp-ctrl">
+        <label><input type="checkbox" id="acp-auto" checked /> Auto-apply</label>
+        <label><input type="checkbox" id="acp-sync" checked /> Sync disk</label>
+        <select id="acp-model" title="ACP Model"><option value="">Default model</option></select>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(drawer);
+
+  const msgBox = drawer.querySelector("#acp-msgs");
+  const promptInput = drawer.querySelector("#acp-prompt");
+  const sendBtn = drawer.querySelector("#acp-send");
+  const ctxPill = drawer.querySelector("#acp-ctx");
+  const connBadge = drawer.querySelector("#acp-badge");
+  const dotEl = fab.querySelector("#acp-dot");
+  const modelSel = drawer.querySelector("#acp-model");
+  const sessSel = drawer.querySelector("#acp-ssel");
+  const autoApplyChk = drawer.querySelector("#acp-auto");
+  const autoSyncChk = drawer.querySelector("#acp-sync");
+
+  function addMessage(role, html) {
+    const d = document.createElement("div"); d.className = "acp-msg " + role; d.innerHTML = html;
+    msgBox.appendChild(d); msgBox.scrollTop = msgBox.scrollHeight; return d;
+  }
+
+  function renderWelcome() {
+    msgBox.innerHTML = `<div class="acp-msg system">🚀 <b>Connected via Official ACP v1 (Zero Proxy)</b><br>Select any LaTeX snippet or ask about the whole document (<b>Enter</b> to send, <b>Shift+Enter</b> for newline, <code>Ctrl/Cmd+K</code> to toggle).</div>`;
+  }
+
+  function updateSessionDropdown(sessions, activeId) {
+    if (!Array.isArray(sessions)) return;
+    currentSessionId = activeId || currentSessionId;
+    sessSel.innerHTML = sessions.map((s) => `<option value="${escapeHtml(s.id)}" ${s.id === currentSessionId ? "selected" : ""}>${escapeHtml(s.title)} (${s.count})</option>`).join("");
+  }
+
+  function renderHistoryMessages(messages) {
+    renderWelcome();
+    if (!Array.isArray(messages) || !messages.length) return;
+    for (const m of messages) {
+      if (m.role === "user") {
+        const tag = m.selection_label ? `<div class="acp-stag">✂️ ${escapeHtml(m.selection_label)}</div><br>` : "";
+        addMessage("user", `${tag}${escapeHtml(m.text).replace(/\n/g, "<br>")}`);
+      } else if (m.role === "assistant") {
+        renderAssistantMessage(addMessage("assistant", ""), m, false);
+      }
+    }
+    msgBox.scrollTop = msgBox.scrollHeight;
+  }
+
+  function renderAssistantMessage(container, m, allowAutoApply) {
+    const edits = (m.edits || []).filter((e) => e.matched);
+    const tools = m.tools || [];
+    const thought = (m.thought || "").trim();
+    let html = "";
+    if (thought) html += `<details class="acp-tdet"><summary><span>💭 Thinking (${thought.length} chars)</span><span style="color:#94a3b8;">▾</span></summary><div class="acp-tbody">${escapeHtml(thought)}</div></details>`;
+    if (tools.length) html += `<div class="acp-tools">${tools.map(renderToolCardHtml).join("")}</div>`;
+    html += `<div>${escapeHtml(m.reply || "").replace(/\n/g, "<br>")}</div>`;
+
+    const meta = [];
+    if (m.elapsed) meta.push(`⚡ ${m.elapsed}s`);
+    if (tools.length) meta.push(`🔧 ${tools.length} tool(s)`);
+    if (edits.length) meta.push(`✏️ ${edits.length} edit(s)`);
+    if (m.modelId) meta.push(m.modelId);
+    if (meta.length) html += `<div class="acp-meta">${escapeHtml(meta.join(" · "))}</div>`;
+
+    edits.forEach((e, idx) => {
+      html += `
+        <div class="acp-diff">
+          <div class="acp-dh"><span>Edit #${idx + 1}${e.line > 0 ? ` · L${e.line}` : ""}</span><span style="color:#1d4ed8;">${escapeHtml(e.reason || "")}</span></div>
+          <div class="acp-db"><div class="acp-del">- ${escapeHtml(e.target)}</div><div class="acp-add">+ ${escapeHtml(e.replacement)}</div></div>
+          <div class="acp-da"><button class="acp-bone${e.applied ? " done" : ""}" data-single="${idx}">${e.applied ? "✅ Applied (replay)" : "✨ Animate Apply"}</button></div>
+        </div>`;
+    });
+
+    const allApplied = edits.length > 0 && edits.every((e) => e.applied);
+    if (edits.length) html += `<button class="acp-ball">${allApplied ? "✅ All applied (replay animation)" : `⚡ Animate Apply All (${edits.length}) + Recompile`}</button>`;
+    container.innerHTML = html;
+
+    container.querySelectorAll("[data-single]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const idx = parseInt(btn.getAttribute("data-single"), 10);
+        btn.disabled = true; btn.textContent = "⏳ Applying...";
+        await applyEditsWithAnimation([edits[idx]], m.id, true, autoSyncChk.checked);
+        btn.disabled = false; btn.classList.add("done"); btn.textContent = "✅ Applied (replay)";
+      });
+    });
+
+    const allBtn = container.querySelector(".acp-ball");
+    if (allBtn) {
+      allBtn.addEventListener("click", async () => {
+        allBtn.disabled = true; allBtn.textContent = "✨ Streaming edits into editor...";
+        await applyEditsWithAnimation(edits, m.id, true, autoSyncChk.checked);
+        allBtn.disabled = false; allBtn.textContent = "✅ All applied (replay animation)";
+      });
+      if (allowAutoApply && autoApplyChk.checked && !allApplied) setTimeout(() => { if (!allBtn.disabled) allBtn.click(); }, 260);
+    }
+    msgBox.scrollTop = msgBox.scrollHeight;
+  }
+
+  function createLiveTurnBox() {
+    const box = addMessage("assistant", `
+      <div class="acp-think"><span class="acp-spin"></span><span class="acp-lst">Sending via official ACP v1...</span></div>
+      <details class="acp-tdet" style="display:none;" open>
+        <summary><span>💭 Thinking...</span><span class="acp-tcnt" style="color:#94a3b8;">0 chars</span></summary>
+        <div class="acp-tbody"></div>
+      </details>
+      <div class="acp-tools"></div>
+    `);
+    return {
+      box, statusTxt: box.querySelector(".acp-lst"), thoughtWrap: box.querySelector(".acp-tdet"),
+      thoughtPre: box.querySelector(".acp-tbody"), thoughtCount: box.querySelector(".acp-tcnt"),
+      toolsWrap: box.querySelector(".acp-tools"), toolEls: {}, thoughtBuf: "", toolCount: 0,
+    };
+  }
+
+  function setConnState(ok, label) {
+    wsConnected = ok;
+    dotEl.classList.toggle("online", ok);
+    connBadge.classList.toggle("off", !ok);
+    connBadge.textContent = label;
+  }
+
+  function connectWS() {
+    try { ws = new WebSocket(WS_URL); } catch (e) { setConnState(false, "Failed"); return; }
+    ws.onopen = () => setConnState(true, "ACP v1");
+    ws.onclose = () => { setConnState(false, "Reconnecting..."); setTimeout(connectWS, 3000); };
+    ws.onerror = () => setConnState(false, "Disconnected");
+    ws.onmessage = (ev) => {
+      const data = JSON.parse(ev.data);
+      if (data.type === "ready" || data.type === "session_reset" || data.type === "session_switched") {
+        setConnState(true, "ACP v1 Live");
+        if (Array.isArray(data.availableModels) && data.availableModels.length) {
+          modelSel.innerHTML = data.availableModels.map((m) => `<option value="${escapeHtml(m.modelId)}" ${m.modelId === data.currentModelId ? "selected" : ""}>${escapeHtml(m.name || m.modelId)}</option>`).join("");
+        }
+        updateSessionDropdown(data.sessions, data.sessionId);
+        renderHistoryMessages(data.messages || []);
+      } else if (data.type === "status") {
+        if (liveTurn) liveTurn.statusTxt.textContent = data.message;
+      } else if (data.type === "tick") {
+        if (liveTurn) {
+          const extra = [];
+          if (liveTurn.thoughtBuf.length) extra.push(`${liveTurn.thoughtBuf.length} thought chars`);
+          if (liveTurn.toolCount) extra.push(`${liveTurn.toolCount} tool(s)`);
+          liveTurn.statusTxt.textContent = `ACP working (${data.elapsed}s${extra.length ? " · " + extra.join(" / ") : ""})...`;
+        }
+      } else if (data.type === "stream") {
+        if (!liveTurn) return;
+        if (data.kind === "thought") {
+          liveTurn.thoughtBuf += data.text || "";
+          liveTurn.thoughtWrap.style.display = "block";
+          liveTurn.thoughtPre.textContent = liveTurn.thoughtBuf;
+          liveTurn.thoughtPre.scrollTop = liveTurn.thoughtPre.scrollHeight;
+          liveTurn.thoughtCount.textContent = `${liveTurn.thoughtBuf.length} chars`;
+        } else if (data.kind === "tool" && data.tool) {
+          const t = data.tool, tid = t.toolCallId || `tc_${liveTurn.toolCount}`;
+          const tmp = document.createElement("div"); tmp.innerHTML = renderToolCardHtml(t).trim();
+          const newEl = tmp.firstElementChild;
+          if (liveTurn.toolEls[tid]) {
+            if (liveTurn.toolEls[tid].open) newEl.open = true;
+            liveTurn.toolEls[tid].replaceWith(newEl);
+          } else {
+            liveTurn.toolCount++;
+            liveTurn.toolsWrap.appendChild(newEl);
+          }
+          liveTurn.toolEls[tid] = newEl;
+          liveTurn.statusTxt.textContent = `Running tool: ${t.name || "tool"} (${data.elapsed}s)...`;
+        } else if (data.kind === "message") {
+          liveTurn.thoughtWrap.open = false;
+          liveTurn.statusTxt.textContent = `Formatting diff (${data.elapsed}s)...`;
+        }
+        msgBox.scrollTop = msgBox.scrollHeight;
+      } else if (data.type === "permission_request") {
+        const opts = data.options || [];
+        const allowOpt = opts.find((o) => /allow/i.test(o.kind || "")) || opts[0];
+        const denyOpt = opts.find((o) => /reject/i.test(o.kind || ""));
+        const pCard = addMessage("system", `
+          <div style="font-weight:700;margin-bottom:5px;">🔐 Permission request: <code>${escapeHtml(data.toolName)}</code></div>
+          <div style="font-size:11px;color:#334155;margin-bottom:7px;">${escapeHtml(data.title || "")}</div>
+          <div style="display:flex;gap:6px;">
+            <button class="acp-bone" data-perm="allow">✅ Allow</button>
+            <button class="acp-mbtn" data-perm="deny" style="color:#b91c1c;border-color:#fca5a5;">✕ Deny</button>
+          </div>
+        `);
+        const replyPerm = (optId, label) => {
+          if (wsConnected) ws.send(JSON.stringify({ action: "permission_reply", permId: data.permId, optionId: optId }));
+          pCard.innerHTML = `🔐 <b>${escapeHtml(data.toolName)}</b>: ${label}`;
+        };
+        pCard.querySelector('[data-perm="allow"]').addEventListener("click", () => replyPerm(allowOpt ? allowOpt.optionId : null, "Allowed"));
+        pCard.querySelector('[data-perm="deny"]').addEventListener("click", () => replyPerm(denyOpt ? denyOpt.optionId : null, "Denied"));
+      } else if (data.type === "result") {
+        sendBtn.disabled = false;
+        updateSessionDropdown(data.sessions, data.sessionId);
+        if (liveTurn && data.message) renderAssistantMessage(liveTurn.box, data.message, true);
+        liveTurn = null;
+      } else if (data.type === "disk_content") {
+        const info = getDocAndSelection();
+        if (info) {
+          if (data.content === info.doc) addMessage("system", "✅ Editor matches disk.");
+          else {
+            lastSnapshotBeforeApply = info.doc;
+            info.view.dispatch({ changes: { from: 0, to: info.doc.length, insert: data.content } });
+            triggerRecompile();
+            addMessage("system", `📥 Pulled ${escapeHtml(data.filename || "file")} from disk and recompiled.`);
+          }
+        }
+      } else if (data.type === "sync_ok") {
+        addMessage("system", `✅ Saved ${escapeHtml(data.filename || "file")} to disk (${data.bytes} B).`);
+      } else if (data.type === "error") {
+        sendBtn.disabled = false;
+        const html = `<span style="color:#a4453a;font-weight:600;">❌ ${escapeHtml(data.message)}</span>`;
+        if (liveTurn) { liveTurn.box.innerHTML = html; liveTurn = null; } else addMessage("system", html);
+      }
+    };
+  }
+
+  function sendPrompt() {
+    const instruction = promptInput.value.trim();
+    if (!instruction || sendBtn.disabled) return;
+    if (!wsConnected || !ws) return addMessage("system", `⏳ Connecting to local ACP server (:${ACP_PORT})...`);
+    const info = getDocAndSelection();
+    if (!info) return addMessage("system", "Open a .tex file in the editor first.");
+    promptInput.value = ""; sendBtn.disabled = true;
+    const tag = info.selLabel ? `<div class="acp-stag">✂️ ${escapeHtml(info.selLabel)}</div><br>` : "";
+    addMessage("user", `${tag}${escapeHtml(instruction).replace(/\n/g, "<br>")}`);
+    liveTurn = createLiveTurnBox();
+    ws.send(JSON.stringify({ action: "prompt", instruction, document: info.doc, selection: info.selText, selection_from: info.from, selection_to: info.to, selection_label: info.selLabel, modelId: modelSel.value }));
+  }
+
+  setInterval(() => {
+    const info = getDocAndSelection(); if (!info) return;
+    if (info.selText.trim()) { ctxPill.textContent = `✂️ ${info.selLabel} (${info.selText.length} chars)`; ctxPill.classList.add("sel"); }
+    else { ctxPill.textContent = `📄 Full document (${info.doc.length} chars)`; ctxPill.classList.remove("sel"); }
+  }, 900);
+
+  setInterval(() => {
+    const outer = document.querySelector("#outerContainer.sidebarOpen"); if (outer) outer.classList.remove("sidebarOpen");
+    const vm = document.querySelector("#viewsManager:not(.hidden), .viewsManager:not(.hidden)"); if (vm) vm.classList.add("hidden");
+  }, 500);
+
+  const toggle = (force) => { const open = force !== undefined ? force : !drawer.classList.contains("open"); drawer.classList.toggle("open", open); if (open) setTimeout(() => promptInput.focus(), 120); };
+  fab.addEventListener("click", () => toggle());
+  drawer.querySelector("#acp-close").addEventListener("click", () => toggle(false));
+  drawer.querySelector("#acp-undo").addEventListener("click", undoLastApply);
+  drawer.querySelector("#acp-new").addEventListener("click", () => wsConnected && ws.send(JSON.stringify({ action: "new_session" })));
+  sessSel.addEventListener("change", () => { if (wsConnected && sessSel.value && sessSel.value !== currentSessionId) ws.send(JSON.stringify({ action: "switch_session", sessionId: sessSel.value })); });
+  drawer.querySelector("#acp-pull").addEventListener("click", () => wsConnected && ws.send(JSON.stringify({ action: "pull_disk" })));
+  drawer.querySelector("#acp-push").addEventListener("click", () => { const info = getDocAndSelection(); if (info && wsConnected) ws.send(JSON.stringify({ action: "sync_disk", content: info.doc, compile_pdf: true })); });
+  drawer.querySelectorAll(".acp-chip").forEach((c) => c.addEventListener("click", () => { promptInput.value = c.getAttribute("data-p"); sendPrompt(); }));
+  sendBtn.addEventListener("click", sendPrompt);
+  promptInput.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendPrompt(); } });
+  document.addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); toggle(); } else if (e.key === "Escape" && drawer.classList.contains("open")) toggle(false); });
+
+  connectWS();
+})();

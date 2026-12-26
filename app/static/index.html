@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Overleaf ACP Copilot — Standalone LaTeX Studio</title>
+<style>
+  :root {
+    --navy: #1b2230; --navy-2: #243044; --cobalt: #1d4ed8; --cobalt-soft: #eff4ff;
+    --emerald: #0f766e; --terra: #a4453a; --ivory: #fcfbf8; --warm: #f4f1ea;
+    --border: #e2ddd3; --slate: #475569; --muted: #64748b;
+    --mono: "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Noto Sans CJK SC", "PingFang SC", "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; font-family: var(--sans); background: var(--ivory); color: var(--navy); }
+  #login-view { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 20% 20%, #eff4ff 0%, #fcfbf8 55%, #f4f1ea 100%); }
+  .login-card { width: 390px; max-width: 92vw; padding: 32px 30px; background: #fff; border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 24px 60px rgba(27, 34, 48, 0.12); }
+  .login-tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: var(--cobalt); background: var(--cobalt-soft); padding: 3px 10px; border-radius: 999px; margin-bottom: 12px; }
+  .login-title { font-size: 21px; font-weight: 800; color: var(--navy); margin-bottom: 6px; }
+  .login-sub { font-size: 12.5px; color: var(--muted); margin-bottom: 22px; line-height: 1.5; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; color: var(--slate); margin-bottom: 5px; }
+  .field input { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 9px; font-size: 13.5px; background: var(--ivory); outline: none; }
+  .field input:focus { border-color: var(--cobalt); background: #fff; box-shadow: 0 0 0 3px rgba(29,78,216,.12); }
+  .login-btn { width: 100%; padding: 11px; border: none; border-radius: 9px; margin-top: 4px; background: linear-gradient(135deg, var(--navy) 0%, var(--cobalt) 100%); color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .login-err { margin-top: 10px; font-size: 12px; color: var(--terra); font-weight: 600; min-height: 18px; }
+
+  #app-view { display: none; flex-direction: column; height: 100vh; }
+  .topbar { height: 48px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; background: linear-gradient(135deg, var(--navy) 0%, var(--navy-2) 100%); color: #fff; flex-shrink: 0; }
+  .tb-left, .tb-right { display: flex; align-items: center; gap: 8px; }
+  .brand { font-size: 14px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+  .brand-pill { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(16,185,129,.2); color: #6ee7b7; border: 1px solid rgba(16,185,129,.35); }
+  .status-pill { font-size: 11.5px; padding: 3px 10px; border-radius: 999px; background: rgba(255,255,255,.1); color: #e2e8f0; border: 1px solid rgba(255,255,255,.14); }
+  .status-pill.ok { color: #86efac; } .status-pill.err { color: #fca5a5; }
+  .tb-btn { padding: 5px 11px; border-radius: 7px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.1); color: #f8fafc; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 5px; }
+  .tb-btn:hover { background: rgba(255,255,255,.22); }
+  .tb-btn.primary { background: var(--cobalt); border-color: #3b82f6; }
+  .tb-btn.green { background: var(--emerald); border-color: #14b8a6; }
+
+  .workspace { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+  .pane { display: flex; flex-direction: column; min-width: 240px; min-height: 0; }
+  .pane-head { height: 36px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; background: var(--warm); border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 700; flex-shrink: 0; }
+  .pane-sub { font-size: 11px; font-weight: 500; color: var(--muted); }
+  .resizer { width: 4px; background: var(--border); cursor: col-resize; flex-shrink: 0; }
+  .resizer:hover { background: var(--cobalt); }
+  #pane-editor { flex: 0 0 41%; border-right: 1px solid var(--border); background: #fff; }
+  #pane-pdf { flex: 1 1 30%; border-right: 1px solid var(--border); background: #525659; }
+  #pane-agy { flex: 0 0 29%; min-width: 360px; background: var(--ivory); }
+
+  .editor-wrap { position: relative; flex: 1; display: flex; min-height: 0; overflow: hidden; background: #fff; }
+  .gutter { width: 46px; padding: 14px 8px 40px 0; text-align: right; user-select: none; overflow: hidden; background: #f8f7f4; border-right: 1px solid #ece8df; color: #94a3b8; font-family: var(--mono); font-size: 12.5px; line-height: 1.65; flex-shrink: 0; }
+  .code-stage { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+  .code-backdrop, #tex-input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 14px 16px 60px 14px; margin: 0; border: 0; outline: none; font-family: var(--mono); font-size: 12.5px; line-height: 1.65; tab-size: 2; white-space: pre-wrap; word-wrap: break-word; overflow: auto; }
+  .code-backdrop { pointer-events: none; z-index: 1; color: #1e293b; }
+  #tex-input { z-index: 2; color: transparent; caret-color: var(--cobalt); background: transparent; resize: none; -webkit-text-fill-color: transparent; }
+  #tex-input::selection { background: rgba(29,78,216,.22); }
+  .tok-cmd { color: #1d4ed8; font-weight: 600; } .tok-cmt { color: #94a3b8; font-style: italic; } .tok-brace { color: #b45309; }
+  .anim-del { background: linear-gradient(90deg, rgba(245,158,11,.28) 0%, rgba(239,68,68,.35) 100%); color: #991b1b !important; text-decoration: line-through; border-radius: 3px; }
+  .anim-ins { background: rgba(16,185,129,.24); color: #065f46 !important; border-bottom: 2px solid #10b981; border-radius: 2px; }
+  .anim-caret { display: inline-block; width: 3px; height: 1.25em; vertical-align: -0.22em; margin-left: 1px; background: linear-gradient(180deg, #10b981 0%, #1d4ed8 100%); box-shadow: 0 0 12px 3px rgba(16,185,129,.85); border-radius: 2px; }
+  .anim-flash { background: rgba(16,185,129,.30); border-radius: 3px; animation: flashDecay 1.5s forwards; }
+  @keyframes flashDecay { 0%{background:rgba(16,185,129,.38)} 100%{background:rgba(16,185,129,0)} }
+  #live-banner { display: none; position: absolute; top: 10px; right: 16px; z-index: 20; padding: 5px 12px; border-radius: 999px; background: linear-gradient(135deg, var(--navy) 0%, var(--emerald) 100%); color: #fff; font-size: 11.5px; font-weight: 600; align-items: center; gap: 7px; }
+  #live-banner.show { display: inline-flex; }
+  #pdf-frame { flex: 1; width: 100%; border: none; background: #525659; }
+  #compile-log-bar { display: none; max-height: 140px; overflow: auto; padding: 8px 12px; background: #1e1e2e; color: #f87171; font-family: var(--mono); font-size: 11px; border-top: 2px solid #ef4444; white-space: pre-wrap; }
+
+  .sess-bar { display:flex; align-items:center; gap:6px; padding:6px 10px; background:#ebe6dc; border-bottom:1px solid #dcd6ca; font-size:11px; }
+  .sess-sel { flex:1; min-width:0; border:1px solid #cbd5e1; border-radius:6px; padding:3px 7px; font-size:11.5px; background:#fff; color:#1e293b; font-weight:500; }
+  .agy-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; background: #f8f6f0; border-bottom: 1px solid var(--border); font-size: 11px; }
+  .ctx-pill { padding: 3px 8px; border-radius: 999px; background: #fff; border: 1px solid #cbd5e1; color: var(--slate); max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .ctx-pill.sel { background: var(--cobalt-soft); border-color: #93c5fd; color: var(--cobalt); }
+  .presets { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 10px 6px; background: var(--ivory); border-bottom: 1px solid #ece8df; }
+  .chip { padding: 4px 9px; border-radius: 999px; border: 1px solid #dbe2ec; background: #fff; color: #334155; font-size: 11px; font-weight: 500; cursor: pointer; }
+  .chip:hover { border-color: var(--cobalt); color: var(--cobalt); background: var(--cobalt-soft); }
+  .msgs { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { padding: 9px 11px; border-radius: 10px; font-size: 12.5px; line-height: 1.55; }
+  .msg.user { align-self: flex-end; max-width: 90%; background: var(--cobalt); color: #fff; border-bottom-right-radius: 3px; }
+  .msg.user .sel-tag { display:inline-block; font-size:10px; background:rgba(255,255,255,.18); padding:1px 6px; border-radius:4px; margin-bottom:4px; }
+  .msg.assistant { background: #fff; border: 1px solid #e2e8f0; }
+  .msg.system { background: var(--cobalt-soft); border: 1px solid #bfdbfe; color: #1e40af; font-size: 11.8px; }
+  .think { display: flex; align-items: center; gap: 8px; color: var(--cobalt); font-weight: 600; font-size: 12px; margin-bottom: 6px; }
+  .spin { width: 13px; height: 13px; border: 2px solid rgba(29,78,216,.22); border-top-color: var(--cobalt); border-radius: 50%; animation: spin .75s linear infinite; flex-shrink: 0; }
+  @keyframes spin { to{ transform: rotate(360deg); } }
+  .thought-det { margin-bottom: 7px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; overflow: hidden; }
+  .thought-det summary { cursor: pointer; padding: 5px 9px; font-size: 11px; font-weight: 600; color: #475569; list-style: none; display: flex; justify-content: space-between; }
+  .thought-body { padding: 6px 9px 8px; border-top: 1px solid #e2e8f0; font-size: 11.2px; color: #64748b; white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
+  .tools-wrap { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
+  .tool-det { border: 1px solid #dbe2ec; border-radius: 8px; background: #fafbfc; overflow: hidden; }
+  .tool-det summary { cursor: pointer; padding: 5px 8px; font-size: 11.2px; display: flex; align-items: center; justify-content: space-between; gap: 6px; list-style: none; background: #f1f5f9; }
+  .tool-l { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
+  .tool-name { font-family: var(--mono); font-size: 10.5px; font-weight: 700; color: var(--cobalt); background: var(--cobalt-soft); padding: 1px 5px; border-radius: 4px; flex-shrink: 0; }
+  .tool-title { color: #334155; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-st { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; flex-shrink: 0; }
+  .tool-st.run { background: #dbeafe; color: #1d4ed8; } .tool-st.ok { background: #dcfce7; color: #15803d; } .tool-st.err { background: #fee2e2; color: #b91c1c; }
+  .tool-body { padding: 6px 8px; border-top: 1px solid #e2e8f0; font-family: var(--mono); font-size: 10.5px; max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  .tool-sec { font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; margin: 3px 0 2px; }
+  .diff-card { margin-top: 8px; border: 1px solid #dbe2ec; border-radius: 8px; overflow: hidden; background: #fafbfc; }
+  .diff-h { display: flex; justify-content: space-between; padding: 5px 8px; background: #f1f5f9; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-weight: 600; color: #334155; gap: 6px; }
+  .diff-b { padding: 6px 8px; font-family: var(--mono); font-size: 11px; max-height: 165px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
+  .d-del { background: #fee2e2; color: #991b1b; text-decoration: line-through; padding: 3px 6px; border-radius: 4px; margin-bottom: 4px; border-left: 3px solid #dc2626; }
+  .d-add { background: #dcfce7; color: #166534; padding: 3px 6px; border-radius: 4px; border-left: 3px solid #16a34a; }
+  .diff-act { display: flex; gap: 6px; padding: 5px 8px; background: #fff; border-top: 1px solid #e2e8f0; }
+  .btn-one { flex: 1; padding: 5px 8px; border: none; border-radius: 6px; background: linear-gradient(135deg,#0f766e,#10b981); color: #fff; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+  .btn-one.done { background: #64748b; }
+  .btn-all { width: 100%; margin-top: 8px; padding: 8px 10px; border: none; border-radius: 8px; background: linear-gradient(135deg,#1d4ed8,#0f766e); color: #fff; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+  .meta-line { font-size: 10.5px; color: #64748b; margin-top: 5px; }
+  .input-box { padding: 10px; background: #fff; border-top: 1px solid var(--border); }
+  .in-row { display: flex; gap: 7px; align-items: flex-end; }
+  #agy-prompt { flex: 1; min-height: 54px; max-height: 125px; resize: vertical; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 9px; font-size: 12.5px; font-family: inherit; background: var(--ivory); outline: none; }
+  #agy-send { padding: 9px 14px; height: 38px; border: none; border-radius: 9px; background: var(--cobalt); color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  #agy-send:disabled { background: #94a3b8; cursor: wait; }
+  .ctrl-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 7px; font-size: 11px; color: var(--muted); }
+  .ctrl-row label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+  .ctrl-row select { border: 1px solid #cbd5e1; border-radius: 5px; padding: 2px 5px; font-size: 11px; background: #fff; color: #334155; max-width: 165px; }
+  .mini-btn { padding: 3px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #334155; font-size: 11px; font-weight: 600; cursor: pointer; }
+</style>
+</head>
+<body>
+
+<div id="login-view">
+  <form class="login-card" id="login-form">
+    <span class="login-tag">OFFICIAL ACP v1 · ZERO PROXY</span>
+    <div class="login-title">Overleaf ACP Copilot Studio</div>
+    <div class="login-sub">Local LaTeX Studio powered directly by your local Agent Client Protocol (ACP v1) agent.</div>
+    <div class="field"><label for="u-input">Username</label><input id="u-input" type="text" placeholder="admin" autocomplete="username" required autofocus /></div>
+    <div class="field"><label for="p-input">Password</label><input id="p-input" type="password" placeholder="Enter password" autocomplete="current-password" required /></div>
+    <button class="login-btn" type="submit">Sign In</button>
+    <div class="login-err" id="login-err"></div>
+  </form>
+</div>
+
+<div id="app-view">
+  <header class="topbar">
+    <div class="tb-left">
+      <div class="brand"><span>Overleaf ACP Studio</span><span class="brand-pill" id="acp-badge">Connecting...</span></div>
+      <span class="status-pill ok" id="compile-status">Ready</span>
+    </div>
+    <div class="tb-right">
+      <button class="tb-btn primary" id="btn-compile">⚡ Compile (⌘S)</button>
+      <button class="tb-btn" id="btn-undo">↩ Undo</button>
+      <button class="tb-btn green" id="btn-sync-ol" style="display:none;">⇄ Sync Overleaf</button>
+      <a class="tb-btn" href="/api/pdf?download=1" target="_blank">⬇ PDF</a>
+      <a class="tb-btn" href="/api/tex" target="_blank">⬇ .tex</a>
+      <button class="tb-btn" id="btn-logout">Logout</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="pane" id="pane-editor">
+      <div class="pane-head"><span id="doc-title">📝 document.tex</span><span class="pane-sub">Live disk sync</span></div>
+      <div class="editor-wrap">
+        <div class="gutter" id="gutter">1</div>
+        <div class="code-stage">
+          <div id="live-banner"><span class="spin" style="border-color:rgba(255,255,255,.3);border-top-color:#6ee7b7;width:11px;height:11px;"></span><span id="live-banner-txt">ACP Editing...</span></div>
+          <pre class="code-backdrop" id="backdrop" aria-hidden="true"></pre>
+          <textarea id="tex-input" spellcheck="false" autocomplete="off"></textarea>
+        </div>
+      </div>
+    </section>
+    <div class="resizer" id="resizer-1"></div>
+    <section class="pane" id="pane-pdf">
+      <div class="pane-head"><span>📄 Live PDF Preview</span><span class="pane-sub" id="pdf-compiler">xelatex</span></div>
+      <iframe id="pdf-frame" title="PDF Preview"></iframe>
+      <div id="compile-log-bar"></div>
+    </section>
+    <div class="resizer" id="resizer-2"></div>
+    <section class="pane" id="pane-agy">
+      <div class="pane-head"><span>✦ ACP Copilot</span><button class="mini-btn" id="btn-new-sess">+ New</button></div>
+      <div class="sess-bar"><span>📜 History</span><select class="sess-sel" id="sess-sel"><option value="">Current session</option></select></div>
+      <div class="agy-bar"><span class="ctx-pill" id="ctx-pill">📄 Full document</span><span class="pane-sub">ACP v1 stdio</span></div>
+      <div class="presets">
+        <button class="chip" data-p="Polish the selected text (or full document) to sound concise, technical, and natural while preserving all metrics and LaTeX syntax.">✨ Polish</button>
+        <button class="chip" data-p="Tighten the 1-2 most verbose bullets by ~1 line each without losing key achievements.">✂️ Tighten</button>
+        <button class="chip" data-p="Critique this document as a senior reviewer and suggest concrete improvements.">🔍 Critique</button>
+        <button class="chip" data-p="Check for LaTeX syntax errors, unescaped %, and formatting issues, and fix them.">🛠 Lint</button>
+      </div>
+      <div class="msgs" id="msgs"></div>
+      <div class="input-box">
+        <div class="in-row">
+          <textarea id="agy-prompt" placeholder="Ask ACP Copilot... (Enter to send, Shift+Enter for newline)"></textarea>
+          <button id="agy-send">Send</button>
+        </div>
+        <div class="ctrl-row">
+          <label><input type="checkbox" id="chk-auto-apply" checked /> Auto-apply</label>
+          <label id="lbl-auto-ol" style="display:none;"><input type="checkbox" id="chk-auto-ol" /> Sync Overleaf</label>
+          <select id="model-sel"><option value="">Default model</option></select>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const loginView = $("login-view"), appView = $("app-view"), texInput = $("tex-input"), backdrop = $("backdrop"), gutter = $("gutter");
+  const pdfFrame = $("pdf-frame"), compileStatus = $("compile-status"), compileLogBar = $("compile-log-bar");
+  const liveBanner = $("live-banner"), liveBannerTxt = $("live-banner-txt"), msgsBox = $("msgs");
+  const agyPrompt = $("agy-prompt"), agySend = $("agy-send"), acpBadge = $("acp-badge"), modelSel = $("model-sel"), sessSel = $("sess-sel");
+  const ctxPill = $("ctx-pill"), chkAutoApply = $("chk-auto-apply"), chkAutoOL = $("chk-auto-ol");
+
+  let ws = null, wsReady = false, currentSessionId = null, lastSnapshot = null, isAnimating = false, animState = null, liveTurn = null;
+  const escHtml = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const toolIcon = (k, n) => { const s = ((k||"")+(n||"")).toLowerCase(); return s.includes("read")||s.includes("view") ? "📖" : s.includes("grep")||s.includes("search")||s.includes("find") ? "🔍" : s.includes("web")||s.includes("fetch") ? "🌐" : "🔧"; };
+
+  function renderToolCardHtml(t) {
+    const st = (t.status || "in_progress").toLowerCase();
+    const stCls = st === "completed" ? "ok" : (st === "failed" || st === "error" ? "err" : "run");
+    const stText = st === "completed" ? "✓ Done" : (st === "failed" || st === "error" ? "✕ Failed" : "⏳ Running");
+    const argsStr = t.args && Object.keys(t.args).length ? JSON.stringify(t.args, null, 2) : "";
+    const outStr = t.output || "";
+    return `<details class="tool-det"><summary><span class="tool-l"><span>${toolIcon(t.kind, t.name)}</span><span class="tool-name">${escHtml(t.name)}</span><span class="tool-title">${escHtml(t.title)}</span></span><span class="tool-st ${stCls}">${stText}</span></summary><div class="tool-body">${argsStr ? `<div class="tool-sec">Args</div>${escHtml(argsStr)}` : ""}${outStr ? `<div class="tool-sec">Output</div>${escHtml(outStr)}` : (!argsStr ? "(No details)" : "")}</div></details>`;
+  }
+
+  function highlightLatex(raw) {
+    return raw.split("\n").map((line) => {
+      let cmtIdx = -1;
+      for (let i = 0; i < line.length; i++) if (line[i] === "%" && (i === 0 || line[i - 1] !== "\\")) { cmtIdx = i; break; }
+      const code = cmtIdx === -1 ? line : line.slice(0, cmtIdx), cmt = cmtIdx === -1 ? "" : line.slice(cmtIdx);
+      let h = escHtml(code).replace(/(\\[a-zA-Z@]+|\\[%&amp;#_{}])/g, '<span class="tok-cmd">$1</span>').replace(/([{}])/g, '<span class="tok-brace">$1</span>');
+      return h + (cmt ? `<span class="tok-cmt">${escHtml(cmt)}</span>` : "");
+    }).join("\n") + "\n";
+  }
+
+  function renderEditor() {
+    const text = texInput.value;
+    gutter.textContent = Array.from({ length: text.split("\n").length }, (_, i) => i + 1).join("\n") + "\n";
+    if (!animState) backdrop.innerHTML = highlightLatex(text);
+    else {
+      const { mode, start, end } = animState;
+      const b = highlightLatex(text.slice(0, start)).slice(0, -1), m = escHtml(text.slice(start, end)), a = highlightLatex(text.slice(end));
+      backdrop.innerHTML = mode === "del" ? `${b}<mark class="anim-del">${m}</mark>${a}` : mode === "ins" ? `${b}<mark class="anim-ins">${m}</mark><span class="anim-caret"></span>${a}` : `${b}<mark class="anim-flash">${m}</mark>${a}`;
+    }
+    backdrop.scrollTop = texInput.scrollTop; backdrop.scrollLeft = texInput.scrollLeft; gutter.scrollTop = texInput.scrollTop;
+  }
+
+  texInput.addEventListener("input", () => { if (!isAnimating) { animState = null; renderEditor(); } });
+  texInput.addEventListener("scroll", () => { backdrop.scrollTop = texInput.scrollTop; backdrop.scrollLeft = texInput.scrollLeft; gutter.scrollTop = texInput.scrollTop; });
+  const getSelLabel = () => { const s = texInput.selectionStart, e = texInput.selectionEnd; if (e <= s) return ""; return `L${texInput.value.slice(0,s).split("\n").length}-L${texInput.value.slice(0,e).split("\n").length}`; };
+  const updatePill = () => { const l = getSelLabel(); if (l) { ctxPill.textContent = `✂️ ${l} (${texInput.selectionEnd - texInput.selectionStart} chars)`; ctxPill.classList.add("sel"); } else { ctxPill.textContent = `📄 Full document (${texInput.value.length} chars)`; ctxPill.classList.remove("sel"); } };
+  texInput.addEventListener("keyup", updatePill); texInput.addEventListener("mouseup", updatePill);
+
+  async function animateSingleEdit(edit) {
+    const doc = texInput.value;
+    let from = doc.indexOf(edit.target);
+    if (from === -1) { const st = (edit.target || "").trim(); from = doc.indexOf(st); if (from === -1) return false; edit = { ...edit, target: st }; }
+    const to = from + edit.target.length;
+    texInput.scrollTo({ top: Math.max(0, (doc.slice(0, from).split("\n").length - 1) * 20.6 - texInput.clientHeight * 0.38), behavior: "smooth" });
+    liveBannerTxt.textContent = edit.reason ? `ACP Editing: ${edit.reason}` : "ACP Editing..."; liveBanner.classList.add("show");
+    animState = { mode: "del", start: from, end: to }; renderEditor(); await sleep(440);
+    const prefix = texInput.value.slice(0, from), suffix = texInput.value.slice(to);
+    let rem = edit.target.length; const delStep = Math.ceil(rem / Math.min(7, Math.max(1, Math.ceil(rem / 35))));
+    while (rem > 0) { rem = Math.max(0, rem - delStep); texInput.value = prefix + edit.target.slice(0, rem) + suffix; animState = { mode: "del", start: from, end: from + rem }; renderEditor(); await sleep(24); }
+    const rep = edit.replacement || "", frameMs = 18, chunk = Math.max(1, Math.ceil(rep.length / Math.max(1, Math.round(Math.min(1300, Math.max(380, rep.length * 9)) / frameMs))));
+    for (let w = 0; w < rep.length; ) { w = Math.min(rep.length, w + chunk); texInput.value = prefix + rep.slice(0, w) + suffix; animState = { mode: "ins", start: from, end: from + w }; renderEditor(); await sleep(frameMs); }
+    animState = { mode: "flash", start: from, end: from + rep.length }; renderEditor(); await sleep(400);
+    return true;
+  }
+
+  async function applyEditsAnimated(edits, msgId) {
+    if (isAnimating) return; isAnimating = true; lastSnapshot = texInput.value; const appliedIds = [];
+    try {
+      for (const e of edits) { if (await animateSingleEdit(e)) appliedIds.push(e.id); await sleep(150); }
+      liveBanner.classList.remove("show"); setTimeout(() => { if (!isAnimating) { animState = null; renderEditor(); } }, 1100);
+      if (appliedIds.length) {
+        if (msgId && wsReady) ws.send(JSON.stringify({ action: "mark_applied", sessionId: currentSessionId, msgId, editIds: appliedIds }));
+        addMsg("system", `✨ Applied ${appliedIds.length}/${edits.length} edit(s), recompiling...`);
+        await saveAndCompile();
+        if (chkAutoOL.checked) syncToOverleaf(true);
+      }
+    } finally { liveBanner.classList.remove("show"); isAnimating = false; }
+  }
+
+  async function loadDoc() {
+    const r = await fetch("/api/doc"); if (r.status === 401) return showLogin();
+    const d = await r.json();
+    $("doc-title").textContent = `📝 ${d.filename}`; $("pdf-compiler").textContent = d.compiler || "xelatex";
+    if (d.overleaf_configured) { $("btn-sync-ol").style.display = "inline-flex"; $("lbl-auto-ol").style.display = "inline-flex"; }
+    texInput.value = d.content; animState = null; renderEditor(); updatePill();
+    pdfFrame.src = `/api/pdf?t=${d.pdf_ts || Date.now()}#navpanes=0`;
+    compileStatus.textContent = `${d.pages} page(s) · Ready`; compileStatus.className = "status-pill ok";
+  }
+
+  async function saveAndCompile() {
+    compileStatus.textContent = "⏳ Compiling..."; compileStatus.className = "status-pill"; compileLogBar.style.display = "none";
+    const r = await fetch("/api/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: texInput.value }) });
+    const d = await r.json();
+    if (d.ok) { compileStatus.textContent = `${d.pages} page(s) · 0 errors (${d.elapsed}s)`; compileStatus.className = "status-pill ok"; pdfFrame.src = `/api/pdf?t=${d.ts}#navpanes=0`; }
+    else { compileStatus.textContent = `❌ Build failed (${d.elapsed}s)`; compileStatus.className = "status-pill err"; compileLogBar.textContent = (d.errors || []).join("\n") + "\n\n" + (d.log_tail || ""); compileLogBar.style.display = "block"; }
+  }
+
+  async function syncToOverleaf(silent = false) {
+    await fetch("/api/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: texInput.value }) });
+    const r = await fetch("/api/sync-overleaf", { method: "POST" }); const d = await r.json();
+    if (!silent) addMsg("system", d.ok ? "✅ Synced to Overleaf CE." : `❌ Sync failed: ${d.output || d.error}`);
+  }
+
+  const addMsg = (role, html) => { const d = document.createElement("div"); d.className = "msg " + role; d.innerHTML = html; msgsBox.appendChild(d); msgsBox.scrollTop = msgsBox.scrollHeight; return d; };
+  const updateSessions = (sessions, activeId) => { if (!Array.isArray(sessions)) return; currentSessionId = activeId || currentSessionId; sessSel.innerHTML = sessions.map((s) => `<option value="${escHtml(s.id)}" ${s.id === currentSessionId ? "selected" : ""}>${escHtml(s.title)} (${s.count})</option>`).join(""); };
+
+  function renderHistory(messages) {
+    msgsBox.innerHTML = `<div class="msg system">🚀 <b>Connected via Official ACP v1 (Zero Proxy)</b><br>Select LaTeX text or ask a question (<b>Enter</b> to send, <b>Shift+Enter</b> for newline).</div>`;
+    for (const m of (messages || [])) {
+      if (m.role === "user") addMsg("user", `${m.selection_label ? `<div class="sel-tag">✂️ ${escHtml(m.selection_label)}</div><br>` : ""}${escHtml(m.text).replace(/\n/g, "<br>")}`);
+      else if (m.role === "assistant") renderAssistant(addMsg("assistant", ""), m, false);
+    }
+  }
+
+  function renderAssistant(box, m, allowAuto) {
+    const edits = (m.edits || []).filter((e) => e.matched), tools = m.tools || [], thought = (m.thought || "").trim();
+    let html = "";
+    if (thought) html += `<details class="thought-det"><summary><span>💭 Thinking (${thought.length} chars)</span><span>▾</span></summary><div class="thought-body">${escHtml(thought)}</div></details>`;
+    if (tools.length) html += `<div class="tools-wrap">${tools.map(renderToolCardHtml).join("")}</div>`;
+    html += `<div>${escHtml(m.reply || "").replace(/\n/g, "<br>")}</div>`;
+    const meta = [m.elapsed ? `⚡ ${m.elapsed}s` : "", tools.length ? `🔧 ${tools.length} tool(s)` : "", edits.length ? `✏️ ${edits.length} edit(s)` : "", m.modelId || ""].filter(Boolean);
+    if (meta.length) html += `<div class="meta-line">${escHtml(meta.join(" · "))}</div>`;
+    edits.forEach((e, idx) => { html += `<div class="diff-card"><div class="diff-h"><span>Edit #${idx + 1}${e.line > 0 ? ` · L${e.line}` : ""}</span><span style="color:#1d4ed8;">${escHtml(e.reason || "")}</span></div><div class="diff-b"><div class="d-del">- ${escHtml(e.target)}</div><div class="d-add">+ ${escHtml(e.replacement)}</div></div><div class="diff-act"><button class="btn-one${e.applied ? " done" : ""}" data-i="${idx}">${e.applied ? "✅ Applied" : "✨ Animate Apply"}</button></div></div>`; });
+    const allApplied = edits.length > 0 && edits.every((e) => e.applied);
+    if (edits.length) html += `<button class="btn-all">${allApplied ? "✅ All applied (replay)" : `⚡ Animate Apply All (${edits.length}) + Compile`}</button>`;
+    box.innerHTML = html;
+    box.querySelectorAll("[data-i]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; await applyEditsAnimated([edits[parseInt(b.getAttribute("data-i"), 10)]], m.id); b.disabled = false; b.classList.add("done"); b.textContent = "✅ Applied"; }));
+    const allBtn = box.querySelector(".btn-all");
+    if (allBtn) {
+      allBtn.addEventListener("click", async () => { allBtn.disabled = true; await applyEditsAnimated(edits, m.id); allBtn.disabled = false; allBtn.textContent = "✅ All applied (replay)"; });
+      if (allowAuto && chkAutoApply.checked && !allApplied) setTimeout(() => { if (!allBtn.disabled) allBtn.click(); }, 250);
+    }
+    msgsBox.scrollTop = msgsBox.scrollHeight;
+  }
+
+  function createLiveTurn() {
+    const box = addMsg("assistant", `<div class="think"><span class="spin"></span><span class="lst">Sending via official ACP v1...</span></div><details class="thought-det" style="display:none;" open><summary><span>💭 Thinking...</span><span class="tcnt">0 chars</span></summary><div class="thought-body"></div></details><div class="tools-wrap"></div>`);
+    return { box, st: box.querySelector(".lst"), tw: box.querySelector(".thought-det"), tp: box.querySelector(".thought-body"), tc: box.querySelector(".tcnt"), tools: box.querySelector(".tools-wrap"), toolEls: {}, thoughtBuf: "", toolCount: 0 };
+  }
+
+  function connectACP() {
+    ws = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`);
+    ws.onopen = () => { acpBadge.textContent = "ACP v1"; };
+    ws.onclose = () => { wsReady = false; acpBadge.textContent = "Reconnecting..."; setTimeout(connectACP, 3000); };
+    ws.onmessage = (ev) => {
+      const d = JSON.parse(ev.data);
+      if (d.type === "ready" || d.type === "session_reset" || d.type === "session_switched") {
+        wsReady = true; acpBadge.textContent = "ACP v1 Live";
+        if (Array.isArray(d.availableModels) && d.availableModels.length) modelSel.innerHTML = d.availableModels.map((m) => `<option value="${escHtml(m.modelId)}" ${m.modelId === d.currentModelId ? "selected" : ""}>${escHtml(m.name || m.modelId)}</option>`).join("");
+        updateSessions(d.sessions, d.sessionId); renderHistory(d.messages || []);
+      } else if (d.type === "disk_updated" && !isAnimating && d.content !== texInput.value) {
+        texInput.value = d.content; animState = null; renderEditor(); pdfFrame.src = `/api/pdf?t=${d.pdf_ts}#navpanes=0`;
+        addMsg("system", "📥 Reloaded external disk changes.");
+      } else if (d.type === "status" && liveTurn) liveTurn.st.textContent = d.message;
+      else if (d.type === "tick" && liveTurn) liveTurn.st.textContent = `ACP working (${d.elapsed}s)...`;
+      else if (d.type === "stream" && liveTurn) {
+        if (d.kind === "thought") { liveTurn.thoughtBuf += d.text || ""; liveTurn.tw.style.display = "block"; liveTurn.tp.textContent = liveTurn.thoughtBuf; liveTurn.tc.textContent = `${liveTurn.thoughtBuf.length} chars`; }
+        else if (d.kind === "tool" && d.tool) {
+          const t = d.tool, tid = t.toolCallId || `tc_${liveTurn.toolCount}`, tmp = document.createElement("div"); tmp.innerHTML = renderToolCardHtml(t).trim();
+          const el = tmp.firstElementChild;
+          if (liveTurn.toolEls[tid]) { if (liveTurn.toolEls[tid].open) el.open = true; liveTurn.toolEls[tid].replaceWith(el); } else { liveTurn.toolCount++; liveTurn.tools.appendChild(el); }
+          liveTurn.toolEls[tid] = el; liveTurn.st.textContent = `Running tool: ${t.name} (${d.elapsed}s)...`;
+        } else if (d.kind === "message") { liveTurn.tw.open = false; liveTurn.st.textContent = `Formatting diff (${d.elapsed}s)...`; }
+        msgsBox.scrollTop = msgsBox.scrollHeight;
+      } else if (d.type === "permission_request") {
+        const opts = d.options || [], allowOpt = opts.find((o) => /allow/i.test(o.kind || "")) || opts[0], denyOpt = opts.find((o) => /reject/i.test(o.kind || ""));
+        const pCard = addMsg("system", `<div style="font-weight:700;margin-bottom:5px;">🔐 Permission: <code>${escHtml(d.toolName)}</code></div><div style="font-size:11px;margin-bottom:7px;">${escHtml(d.title || "")}</div><div style="display:flex;gap:6px;"><button class="btn-one" data-perm="allow">✅ Allow</button><button class="mini-btn" data-perm="deny">✕ Deny</button></div>`);
+        const reply = (id, lbl) => { if (wsReady) ws.send(JSON.stringify({ action: "permission_reply", permId: d.permId, optionId: id })); pCard.innerHTML = `🔐 <b>${escHtml(d.toolName)}</b>: ${lbl}`; };
+        pCard.querySelector('[data-perm="allow"]').addEventListener("click", () => reply(allowOpt ? allowOpt.optionId : null, "Allowed"));
+        pCard.querySelector('[data-perm="deny"]').addEventListener("click", () => reply(denyOpt ? denyOpt.optionId : null, "Denied"));
+      } else if (d.type === "result") { agySend.disabled = false; updateSessions(d.sessions, d.sessionId); if (liveTurn && d.message) renderAssistant(liveTurn.box, d.message, true); liveTurn = null; }
+      else if (d.type === "error") { agySend.disabled = false; const h = `<span style="color:#a4453a;font-weight:600;">❌ ${escHtml(d.message)}</span>`; if (liveTurn) { liveTurn.box.innerHTML = h; liveTurn = null; } else addMsg("system", h); }
+    };
+  }
+
+  function sendPrompt() {
+    const inst = agyPrompt.value.trim(); if (!inst || agySend.disabled || !wsReady) return;
+    const s = texInput.selectionStart, e = texInput.selectionEnd, selText = e > s ? texInput.value.slice(s, e) : "", selLabel = getSelLabel();
+    agyPrompt.value = ""; agySend.disabled = true;
+    addMsg("user", `${selLabel ? `<div class="sel-tag">✂️ ${escHtml(selLabel)}</div><br>` : ""}${escHtml(inst).replace(/\n/g, "<br>")}`);
+    liveTurn = createLiveTurn();
+    ws.send(JSON.stringify({ action: "prompt", instruction: inst, document: texInput.value, selection: selText, selection_from: s, selection_to: e, selection_label: selLabel, modelId: modelSel.value }));
+  }
+
+  const showLogin = () => { loginView.style.display = "flex"; appView.style.display = "none"; };
+  const showApp = () => { loginView.style.display = "none"; appView.style.display = "flex"; loadDoc(); connectACP(); };
+  $("login-form").addEventListener("submit", async (e) => { e.preventDefault(); $("login-err").textContent = ""; const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: $("u-input").value, password: $("p-input").value }) }); const d = await r.json(); if (r.ok) showApp(); else $("login-err").textContent = d.error || "Login failed"; });
+  $("btn-logout").addEventListener("click", async () => { await fetch("/api/logout", { method: "POST" }); if (ws) ws.close(); showLogin(); });
+  $("btn-compile").addEventListener("click", saveAndCompile);
+  $("btn-sync-ol").addEventListener("click", () => syncToOverleaf(false));
+  $("btn-new-sess").addEventListener("click", () => wsReady && ws.send(JSON.stringify({ action: "new_session" })));
+  sessSel.addEventListener("change", () => { if (wsReady && sessSel.value && sessSel.value !== currentSessionId) ws.send(JSON.stringify({ action: "switch_session", sessionId: sessSel.value })); });
+  $("btn-undo").addEventListener("click", async () => { if (!lastSnapshot) return; texInput.value = lastSnapshot; lastSnapshot = null; animState = null; renderEditor(); await saveAndCompile(); addMsg("system", "↩ Restored snapshot."); });
+  document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => { agyPrompt.value = c.getAttribute("data-p"); sendPrompt(); }));
+  agySend.addEventListener("click", sendPrompt);
+  agyPrompt.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendPrompt(); } });
+  document.addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveAndCompile(); } });
+
+  fetch("/api/auth").then((r) => r.json()).then((d) => { if (d.authenticated) showApp(); else showLogin(); }).catch(showLogin);
+})();
+</script>
+</body>
+</html>

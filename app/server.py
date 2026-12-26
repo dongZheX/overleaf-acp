@@ -1,0 +1,1202 @@
+#!/usr/bin/env python3
+"""Overleaf ACP Copilot — Standalone LaTeX Studio & Official ACP v1 (`stdio`) Host.
+
+- ZERO reverse proxy to any cloud LLM API; ZERO Nginx proxy_pass.
+- Spawns any local Agent Client Protocol (ACP v1) stdio agent (e.g. `agy acp --stdio`,
+  `claude-code-acp`, `codex-acp`) as a local child process.
+- Full persistent conversation history (`chat_history.json`) with thoughts, tool calls,
+  replies, and inline diff status.
+- Supports BOTH:
+  1. Embedded native CodeMirror 6 widget inside self-hosted Overleaf CE (authenticated via `overleaf.sid`),
+  2. Standalone 3-pane LaTeX Studio (authenticated via scrypt + HMAC-signed HTTP-only cookie).
+"""
+
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections import defaultdict
+from pathlib import Path
+from aiohttp import web, WSMsgType
+
+APP_DIR = Path(__file__).resolve().parent
+ROOT_DIR = APP_DIR.parent
+STATIC_DIR = APP_DIR / "static"
+DATA_DIR = ROOT_DIR / "data"
+HISTORY_DIR = DATA_DIR / "tex_history"
+CHAT_HISTORY_PATH = DATA_DIR / "chat_history.json"
+SECRET_PATH = DATA_DIR / ".studio_secret"
+AUTOPASS_PATH = DATA_DIR / ".generated_password"
+STDERR_LOG = DATA_DIR / "acp_stderr.log"
+SYNC_OVERLEAF_SCRIPT = ROOT_DIR / "scripts" / "sync_to_overleaf.py"
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def load_dotenv(env_file: Path):
+    if not env_file.exists():
+        return
+    for raw in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        os.environ.setdefault(k, v)
+
+
+load_dotenv(ROOT_DIR / ".env")
+
+BIND_HOST = os.environ.get("BIND_HOST", "127.0.0.1")
+BIND_PORT = int(os.environ.get("BIND_PORT", "8885"))
+LATEX_COMPILER = os.environ.get("LATEX_COMPILER", "xelatex")
+TEX_FILE = Path(os.environ.get("TEX_FILE", str(ROOT_DIR / "examples" / "sample_resume.tex"))).resolve()
+PDF_FILE = TEX_FILE.with_suffix(".pdf")
+ACP_COMMAND = shlex.split(os.environ.get("ACP_COMMAND", "agy acp --stdio"))
+ACP_CWD = str(Path(os.environ.get("ACP_CWD", str(TEX_FILE.parent))).resolve())
+ACP_DEFAULT_MODEL = os.environ.get("ACP_DEFAULT_MODEL", "").strip()
+ACP_AUTO_ALLOW_TOOLS = [
+    x.strip().lower() for x in os.environ.get("ACP_AUTO_ALLOW_TOOLS", "").split(",") if x.strip()
+]
+OVERLEAF_URL = os.environ.get("OVERLEAF_URL", "http://127.0.0.1:8880").rstrip("/")
+
+COOKIE_NAME = "overleaf_acp_sid"
+SESSION_TTL = 7 * 24 * 3600
+
+
+# ==================== Persistent Chat History Store ====================
+class ChatHistoryStore:
+    def __init__(self, path: Path):
+        self.path = path
+        self.data = {"active_session_id": None, "sessions": []}
+        self._load()
+
+    def _load(self):
+        if self.path.exists():
+            try:
+                loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("sessions"), list):
+                    self.data = loaded
+            except Exception:
+                pass
+
+    def _save(self):
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def ensure_session(self, session_id: str, title: str = "New Chat"):
+        if not session_id:
+            return None
+        sess = self.get_session(session_id)
+        if not sess:
+            now = int(time.time())
+            sess = {"id": session_id, "title": title, "created_at": now, "updated_at": now, "messages": []}
+            self.data["sessions"].insert(0, sess)
+            self.data["sessions"] = self.data["sessions"][:40]
+        self.data["active_session_id"] = session_id
+        self._save()
+        return sess
+
+    def get_session(self, session_id: str):
+        return next((s for s in self.data["sessions"] if s.get("id") == session_id), None)
+
+    def get_active_session(self):
+        aid = self.data.get("active_session_id")
+        if aid:
+            s = self.get_session(aid)
+            if s:
+                return s
+        if self.data["sessions"]:
+            self.data["active_session_id"] = self.data["sessions"][0]["id"]
+            self._save()
+            return self.data["sessions"][0]
+        return None
+
+    def set_active(self, session_id: str):
+        s = self.get_session(session_id)
+        if s:
+            self.data["active_session_id"] = session_id
+            self._save()
+        return s
+
+    def append_message(self, session_id: str, msg: dict):
+        sess = self.ensure_session(session_id)
+        if not sess:
+            return
+        if msg.get("role") == "user" and (not sess.get("messages") or sess.get("title") == "New Chat"):
+            raw_t = (msg.get("text") or "").strip().replace("\n", " ")
+            sess["title"] = (raw_t[:28] + "…") if len(raw_t) > 28 else (raw_t or "LaTeX Session")
+        sess["messages"].append(msg)
+        sess["updated_at"] = int(time.time())
+        self.data["sessions"] = [sess] + [s for s in self.data["sessions"] if s["id"] != session_id]
+        self._save()
+
+    def mark_edits_applied(self, session_id: str, msg_id: str, edit_ids: list):
+        sess = self.get_session(session_id)
+        if not sess:
+            return
+        id_set = set(edit_ids or [])
+        for m in sess["messages"]:
+            if m.get("id") == msg_id:
+                for e in m.get("edits") or []:
+                    if not id_set or e.get("id") in id_set:
+                        e["applied"] = True
+                self._save()
+                return
+
+    def summaries(self):
+        return [
+            {
+                "id": s["id"],
+                "title": s.get("title") or "LaTeX Session",
+                "updated_at": s.get("updated_at", 0),
+                "count": len(s.get("messages") or []),
+            }
+            for s in self.data["sessions"]
+        ]
+
+
+history_store = ChatHistoryStore(CHAT_HISTORY_PATH)
+
+
+# ==================== Auth Helpers ====================
+def load_secret() -> bytes:
+    if SECRET_PATH.exists():
+        raw = SECRET_PATH.read_text(encoding="utf-8").strip()
+        if len(raw) >= 32:
+            return raw.encode("utf-8")
+    sec = secrets.token_hex(32)
+    SECRET_PATH.write_text(sec + "\n", encoding="utf-8")
+    os.chmod(SECRET_PATH, 0o600)
+    return sec.encode("utf-8")
+
+
+def load_auth_config():
+    user = os.environ.get("STUDIO_USER", "admin").strip()
+    password = os.environ.get("STUDIO_PASSWORD", "").strip()
+    if not password:
+        if AUTOPASS_PATH.exists():
+            password = AUTOPASS_PATH.read_text(encoding="utf-8").strip()
+        else:
+            password = "ACP-" + secrets.token_urlsafe(12)
+            AUTOPASS_PATH.write_text(password + "\n", encoding="utf-8")
+            os.chmod(AUTOPASS_PATH, 0o600)
+            print(f"[Auth] Generated one-time Studio password (saved in {AUTOPASS_PATH}): user={user} password={password}")
+    salt = secrets.token_bytes(16)
+    pw_hash = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1)
+    valid_users = {user.lower()}
+    if "@" in user:
+        valid_users.add(user.split("@", 1)[0].lower())
+    return valid_users, salt, pw_hash
+
+
+HMAC_SECRET = load_secret()
+VALID_USERS, PW_SALT, PW_HASH = load_auth_config()
+LOGIN_ATTEMPTS = defaultdict(list)
+ACTIVE_WS = set()
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_no_redirect_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def verify_overleaf_cookie_sync(cookie_header: str) -> bool:
+    if not OVERLEAF_URL or not cookie_header or "overleaf.sid" not in cookie_header:
+        return False
+    req = urllib.request.Request(
+        f"{OVERLEAF_URL}/user/settings",
+        headers={"Cookie": cookie_header, "Accept": "text/html"},
+    )
+    try:
+        resp = _no_redirect_opener.open(req, timeout=3)
+        return resp.status == 200
+    except Exception:
+        return False
+
+
+def verify_password(username: str, password: str) -> bool:
+    if (username or "").strip().lower() not in VALID_USERS:
+        return False
+    cand = hashlib.scrypt((password or "").encode("utf-8"), salt=PW_SALT, n=16384, r=8, p=1)
+    return hmac.compare_digest(cand, PW_HASH)
+
+
+def sign_session(username: str) -> str:
+    exp = int(time.time()) + SESSION_TTL
+    payload = f"{username}|{exp}|{secrets.token_hex(8)}"
+    sig = hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def verify_session(cookie_val: str) -> str | None:
+    if not cookie_val or "." not in cookie_val:
+        return None
+    payload, sig = cookie_val.rsplit(".", 1)
+    expected = hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    parts = payload.split("|")
+    if len(parts) < 2:
+        return None
+    try:
+        if time.time() > int(parts[1]):
+            return None
+    except ValueError:
+        return None
+    return parts[0]
+
+
+async def get_authed_user(request: web.Request) -> str | None:
+    u = verify_session(request.cookies.get(COOKIE_NAME, ""))
+    if u:
+        return u
+    cookie_hdr = request.headers.get("Cookie", "")
+    if "overleaf.sid" in cookie_hdr:
+        if await asyncio.to_thread(verify_overleaf_cookie_sync, cookie_hdr):
+            return "overleaf_user"
+    return None
+
+
+async def require_auth(request: web.Request):
+    user = await get_authed_user(request)
+    if not user:
+        raise web.HTTPUnauthorized(
+            text=json.dumps({"error": "Unauthorized: please log in first"}, ensure_ascii=False),
+            content_type="application/json",
+        )
+    return user
+
+
+async def safe_ws_send(ws: web.WebSocketResponse, payload: dict) -> bool:
+    if ws is None or ws.closed:
+        return False
+    try:
+        await ws.send_json(payload)
+        return True
+    except Exception:
+        return False
+
+
+# ==================== JSON / Diff / Tool Helpers ====================
+def extract_json_object(raw_text: str):
+    text = (raw_text or "").strip()
+    m = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", text)
+    if m:
+        try:
+            return json.loads(m.group(1))
+        except Exception:
+            pass
+    try:
+        return json.loads(text)
+    except Exception:
+        pass
+    s = text.find("{")
+    e = text.rfind("}")
+    if s != -1 and e > s:
+        try:
+            return json.loads(text[s : e + 1])
+        except Exception:
+            pass
+    return None
+
+
+def resolve_edit_positions(doc: str, edits: list, sel_from=None, sel_to=None):
+    resolved = []
+    for idx, e in enumerate(edits or []):
+        target = e.get("target", "")
+        replacement = e.get("replacement", "")
+        reason = e.get("reason", "")
+        if not target:
+            continue
+        pos = -1
+        if sel_from is not None and sel_to is not None and sel_to > sel_from:
+            local_pos = doc[sel_from:sel_to].find(target)
+            if local_pos != -1:
+                pos = sel_from + local_pos
+        if pos == -1:
+            pos = doc.find(target)
+        if pos == -1:
+            stripped = target.strip()
+            if stripped:
+                pos = doc.find(stripped)
+                if pos != -1:
+                    target = stripped
+        if pos != -1:
+            line_num = doc[:pos].count("\n") + 1
+            resolved.append(
+                {
+                    "id": idx,
+                    "from": pos,
+                    "to": pos + len(target),
+                    "line": line_num,
+                    "target": target,
+                    "replacement": replacement,
+                    "reason": reason,
+                    "matched": True,
+                    "applied": False,
+                }
+            )
+        else:
+            resolved.append(
+                {
+                    "id": idx,
+                    "from": -1,
+                    "to": -1,
+                    "line": -1,
+                    "target": target,
+                    "replacement": replacement,
+                    "reason": reason,
+                    "matched": False,
+                    "applied": False,
+                }
+            )
+    return resolved
+
+
+def extract_tool_output(upd: dict) -> str:
+    for key in ("rawOutput", "result", "output"):
+        val = upd.get(key)
+        if val is not None:
+            s = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)
+            return s[:1200]
+    content = upd.get("content")
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict):
+                c = item.get("content")
+                if isinstance(c, dict) and c.get("text"):
+                    parts.append(c["text"])
+                elif item.get("text"):
+                    parts.append(item["text"])
+        if parts:
+            return "\n".join(parts)[:1200]
+    elif isinstance(content, dict) and content.get("text"):
+        return content["text"][:1200]
+    return ""
+
+
+# ==================== Official ACP v1 Stdio Client ====================
+class OfficialACPClient:
+    def __init__(self):
+        self.proc = None
+        self.req_id = 0
+        self.session_id = None
+        self.available_models = []
+        self.current_model = None
+        self.lock = asyncio.Lock()
+        self._pending = {}
+        self._perm_futures = {}
+        self._perm_callback = None
+        self._update_callback = None
+        self._reader_task = None
+        self._stderr_task = None
+
+    def _is_alive(self) -> bool:
+        return (
+            self.proc is not None
+            and self.proc.returncode is None
+            and self.session_id is not None
+            and self._reader_task is not None
+            and not self._reader_task.done()
+        )
+
+    async def ensure_started(self):
+        if self._is_alive():
+            return
+        await self.close()
+        env = os.environ.copy()
+        self.proc = await asyncio.create_subprocess_exec(
+            *ACP_COMMAND,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=ACP_CWD,
+            env=env,
+            limit=16 * 1024 * 1024,
+        )
+        self._reader_task = asyncio.create_task(self._read_loop())
+        self._stderr_task = asyncio.create_task(self._drain_stderr())
+
+        await asyncio.wait_for(
+            self._rpc(
+                "initialize",
+                {
+                    "protocolVersion": 1,
+                    "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}},
+                    "clientInfo": {"name": "overleaf-acp-copilot", "version": "1.0.0"},
+                },
+            ),
+            timeout=25,
+        )
+
+        active = history_store.get_active_session()
+        if active and active.get("id"):
+            if await self.try_load_session(active["id"]):
+                return
+        await self.new_session()
+
+    async def try_load_session(self, session_id: str) -> bool:
+        try:
+            res = await asyncio.wait_for(
+                self._rpc("session/load", {"sessionId": session_id, "cwd": ACP_CWD, "mcpServers": []}),
+                timeout=20,
+            )
+            self.session_id = session_id
+            models_info = (res or {}).get("models") or {}
+            if models_info.get("availableModels"):
+                self.available_models = models_info["availableModels"]
+            if models_info.get("currentModelId"):
+                self.current_model = models_info["currentModelId"]
+            history_store.set_active(session_id)
+            return True
+        except Exception:
+            return False
+
+    async def new_session(self):
+        res = await asyncio.wait_for(
+            self._rpc("session/new", {"cwd": ACP_CWD, "mcpServers": []}),
+            timeout=25,
+        )
+        self.session_id = res["sessionId"]
+        models_info = res.get("models") or {}
+        self.available_models = models_info.get("availableModels") or []
+        self.current_model = models_info.get("currentModelId")
+        if ACP_DEFAULT_MODEL and any(m.get("modelId") == ACP_DEFAULT_MODEL for m in self.available_models):
+            await self.set_model(ACP_DEFAULT_MODEL)
+        history_store.ensure_session(self.session_id)
+        return {
+            "sessionId": self.session_id,
+            "availableModels": self.available_models,
+            "currentModelId": self.current_model,
+        }
+
+    async def set_model(self, model_id: str):
+        if not model_id or not self.session_id:
+            return
+        try:
+            await asyncio.wait_for(
+                self._rpc("session/set_model", {"sessionId": self.session_id, "modelId": model_id}),
+                timeout=15,
+            )
+            self.current_model = model_id
+        except Exception:
+            pass
+
+    async def _send_raw(self, obj: dict):
+        if not self.proc or not self.proc.stdin:
+            raise RuntimeError("ACP stdin unavailable")
+        self.proc.stdin.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+        await self.proc.stdin.drain()
+
+    async def _rpc(self, method: str, params: dict):
+        self.req_id += 1
+        rid = self.req_id
+        fut = asyncio.get_running_loop().create_future()
+        self._pending[rid] = fut
+        await self._send_raw({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+        return await fut
+
+    async def _drain_stderr(self):
+        try:
+            with open(STDERR_LOG, "a", encoding="utf-8") as logf:
+                while self.proc and self.proc.stderr:
+                    line = await self.proc.stderr.readline()
+                    if not line:
+                        break
+                    logf.write(line.decode("utf-8", "ignore"))
+                    logf.flush()
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
+
+    async def _read_loop(self):
+        try:
+            while self.proc and self.proc.stdout:
+                raw = await self.proc.stdout.readline()
+                if not raw:
+                    break
+                line = raw.decode("utf-8", "ignore").strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except Exception:
+                    continue
+
+                if "id" in msg and ("result" in msg or "error" in msg):
+                    fut = self._pending.pop(msg["id"], None)
+                    if fut and not fut.done():
+                        if "error" in msg:
+                            fut.set_exception(RuntimeError(str(msg["error"])))
+                        else:
+                            fut.set_result(msg["result"])
+                    continue
+
+                if "id" in msg and "method" in msg:
+                    method = msg.get("method")
+                    try:
+                        if method == "session/request_permission":
+                            params = msg.get("params") or {}
+                            tc = params.get("toolCall") or {}
+                            kind = (tc.get("kind") or "").lower()
+                            name = (tc.get("name") or "").lower()
+                            title = (tc.get("title") or "").lower()
+                            args = tc.get("args") or tc.get("rawInput") or {}
+                            args_str = json.dumps(args, ensure_ascii=False).lower() if isinstance(args, dict) else str(args).lower()
+                            options = params.get("options") or []
+
+                            is_readonly = kind in ("read", "search", "fetch") or any(
+                                k in name for k in ("read", "grep", "find", "list", "search", "view")
+                            )
+                            is_allowlisted = any(
+                                kw in name or kw in title or kw in args_str for kw in ACP_AUTO_ALLOW_TOOLS
+                            )
+                            is_direct_tex_write = (
+                                kind in ("edit", "write") or name in ("edit_file", "write_file")
+                            ) and (TEX_FILE.name.lower() in args_str or "main.tex" in args_str)
+
+                            allow_opt = next(
+                                (o.get("optionId") for o in options if "allow" in (o.get("kind") or "").lower()),
+                                options[0].get("optionId") if options else None,
+                            )
+                            deny_opt = next(
+                                (o.get("optionId") for o in options if "reject" in (o.get("kind") or "").lower()),
+                                None,
+                            )
+
+                            chosen = None
+                            if (is_readonly or is_allowlisted) and not is_direct_tex_write:
+                                chosen = allow_opt
+                            elif self._perm_callback and options:
+                                perm_id = f"perm_{msg['id']}"
+                                pfut = asyncio.get_running_loop().create_future()
+                                self._perm_futures[perm_id] = pfut
+                                try:
+                                    await self._perm_callback(
+                                        {
+                                            "permId": perm_id,
+                                            "toolName": tc.get("name") or "tool",
+                                            "title": tc.get("title") or tc.get("name") or "Tool permission request",
+                                            "kind": tc.get("kind") or "execute",
+                                            "args": args,
+                                            "options": options,
+                                        }
+                                    )
+                                    chosen = await asyncio.wait_for(pfut, timeout=120)
+                                except Exception:
+                                    chosen = deny_opt
+                                finally:
+                                    self._perm_futures.pop(perm_id, None)
+                            else:
+                                chosen = deny_opt
+
+                            outcome = (
+                                {"outcome": "selected", "optionId": chosen}
+                                if chosen
+                                else {"outcome": "cancelled"}
+                            )
+                            await self._send_raw({"jsonrpc": "2.0", "id": msg["id"], "result": {"outcome": outcome}})
+                        else:
+                            await self._send_raw(
+                                {
+                                    "jsonrpc": "2.0",
+                                    "id": msg["id"],
+                                    "error": {"code": -32601, "message": f"Unsupported: {method}"},
+                                }
+                            )
+                    except Exception:
+                        pass
+                    continue
+
+                if msg.get("method") == "session/update" and self._update_callback:
+                    try:
+                        await self._update_callback((msg.get("params") or {}).get("update") or {})
+                    except Exception:
+                        pass
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
+        finally:
+            for fut in list(self._pending.values()):
+                if not fut.done():
+                    fut.set_exception(RuntimeError("ACP stdio closed"))
+            self._pending.clear()
+
+    def resolve_permission(self, perm_id: str, option_id: str | None):
+        fut = self._perm_futures.get(perm_id)
+        if fut and not fut.done():
+            fut.set_result(option_id)
+
+    async def prompt_edit(self, prompt_text: str, model_id: str, on_event, on_tick=None, on_perm=None):
+        async with self.lock:
+            for attempt in range(2):
+                await self.ensure_started()
+                if model_id and model_id != self.current_model:
+                    await self.set_model(model_id)
+                chunks = []
+                thoughts = []
+                tools_order = []
+                tools_map = {}
+                t0 = time.time()
+
+                async def _cb(upd: dict):
+                    kind = upd.get("sessionUpdate")
+                    content = upd.get("content") or {}
+                    txt = content.get("text") if isinstance(content, dict) else ""
+                    if kind == "agent_thought_chunk" and txt:
+                        thoughts.append(txt)
+                        await on_event("thought", {"text": txt, "elapsed": round(time.time() - t0, 1)})
+                    elif kind == "agent_message_chunk" and txt:
+                        chunks.append(txt)
+                        await on_event("message", {"text": txt, "elapsed": round(time.time() - t0, 1)})
+                    elif kind in ("tool_call", "tool_call_update"):
+                        tid = upd.get("toolCallId") or f"tc_{len(tools_order)}"
+                        entry = tools_map.get(tid)
+                        if not entry:
+                            entry = {
+                                "toolCallId": tid,
+                                "name": upd.get("name") or "tool",
+                                "kind": upd.get("kind") or "other",
+                                "title": upd.get("title") or upd.get("name") or "Tool Call",
+                                "status": upd.get("status") or "in_progress",
+                                "args": upd.get("args") or upd.get("rawInput") or {},
+                                "output": "",
+                            }
+                            tools_map[tid] = entry
+                            tools_order.append(entry)
+                        else:
+                            for k_src, k_dst in (("name", "name"), ("kind", "kind"), ("title", "title"), ("status", "status")):
+                                if upd.get(k_src):
+                                    entry[k_dst] = upd[k_src]
+                            if upd.get("args") or upd.get("rawInput"):
+                                entry["args"] = upd.get("args") or upd.get("rawInput")
+                        out_preview = extract_tool_output(upd)
+                        if out_preview:
+                            entry["output"] = out_preview
+                        await on_event("tool", {"tool": dict(entry), "elapsed": round(time.time() - t0, 1)})
+
+                async def _heartbeat():
+                    while True:
+                        await asyncio.sleep(1.2)
+                        if on_tick:
+                            await on_tick(round(time.time() - t0, 1))
+
+                hb_task = asyncio.create_task(_heartbeat())
+                self._update_callback = _cb
+                self._perm_callback = on_perm
+                try:
+                    res = await asyncio.wait_for(
+                        self._rpc(
+                            "session/prompt",
+                            {"sessionId": self.session_id, "prompt": [{"type": "text", "text": prompt_text}]},
+                        ),
+                        timeout=300,
+                    )
+                    return {"raw_reply": "".join(chunks), "thought": "".join(thoughts), "tools": tools_order, "acp_res": res}
+                except RuntimeError as exc:
+                    if attempt == 0 and "ACP stdio closed" in str(exc):
+                        await self.close()
+                        continue
+                    raise
+                finally:
+                    self._update_callback = None
+                    self._perm_callback = None
+                    hb_task.cancel()
+
+    async def close(self):
+        for t in (self._reader_task, self._stderr_task):
+            if t:
+                t.cancel()
+        self._reader_task = None
+        self._stderr_task = None
+        if self.proc and self.proc.returncode is None:
+            self.proc.terminate()
+            try:
+                await asyncio.wait_for(self.proc.wait(), timeout=3)
+            except Exception:
+                self.proc.kill()
+        self.proc = None
+        self.session_id = None
+
+
+acp_client = OfficialACPClient()
+compile_lock = asyncio.Lock()
+last_known_mtime = TEX_FILE.stat().st_mtime if TEX_FILE.exists() else 0.0
+
+
+# ==================== LaTeX Compilation ====================
+def run_latex_sync() -> dict:
+    t0 = time.time()
+    tmp_dir = DATA_DIR / "_build_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_tex = tmp_dir / "document.tex"
+    shutil.copy2(TEX_FILE, tmp_tex)
+
+    p1 = subprocess.run(
+        [LATEX_COMPILER, "-interaction=nonstopmode", "-halt-on-error", "document.tex"],
+        cwd=str(tmp_dir),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=45,
+    )
+    ok = p1.returncode == 0
+    log_text = p1.stdout
+    if ok:
+        p2 = subprocess.run(
+            [LATEX_COMPILER, "-interaction=nonstopmode", "-halt-on-error", "document.tex"],
+            cwd=str(tmp_dir),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=45,
+        )
+        ok = p2.returncode == 0
+        log_text = p2.stdout
+
+    elapsed = round(time.time() - t0, 2)
+    pages = 0
+    missing = len(re.findall(r"Missing character:", log_text))
+    overfull = len(re.findall(r"Overfull \\hbox", log_text))
+    err_lines = [l for l in log_text.splitlines() if l.startswith("! ") or "Emergency stop" in l][:8]
+
+    built_pdf = tmp_dir / "document.pdf"
+    if ok and built_pdf.exists():
+        shutil.copy2(built_pdf, PDF_FILE)
+        try:
+            info = subprocess.check_output(["pdfinfo", str(PDF_FILE)], text=True, timeout=5)
+            m = re.search(r"Pages:\s+(\d+)", info)
+            if m:
+                pages = int(m.group(1))
+        except Exception:
+            pass
+
+    return {
+        "ok": ok,
+        "pages": pages,
+        "missing": missing,
+        "overfull": overfull,
+        "elapsed": elapsed,
+        "errors": err_lines,
+        "log_tail": "\n".join(log_text.splitlines()[-40:]),
+        "ts": int(time.time() * 1000),
+    }
+
+
+def save_tex_atomic(content: str):
+    global last_known_mtime
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    if TEX_FILE.exists():
+        try:
+            shutil.copy2(TEX_FILE, HISTORY_DIR / f"doc_{ts}.tex")
+            snaps = sorted(HISTORY_DIR.iterdir())
+            for old in snaps[:-25]:
+                old.unlink()
+        except Exception:
+            pass
+    tmp = TEX_FILE.with_suffix(".tex.tmp")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, TEX_FILE)
+    last_known_mtime = TEX_FILE.stat().st_mtime
+
+
+# ==================== Routes ====================
+async def handle_index(request: web.Request):
+    return web.FileResponse(STATIC_DIR / "index.html")
+
+
+async def handle_auth_status(request: web.Request):
+    user = await get_authed_user(request)
+    return web.json_response({"authenticated": bool(user), "user": user})
+
+
+async def handle_login(request: web.Request):
+    ip = request.remote or "unknown"
+    now = time.time()
+    LOGIN_ATTEMPTS[ip] = [t for t in LOGIN_ATTEMPTS[ip] if now - t < 300]
+    if len(LOGIN_ATTEMPTS[ip]) >= 15:
+        return web.json_response({"error": "Too many login attempts; please wait 5 minutes"}, status=429)
+
+    data = await request.json()
+    username = (data.get("username") or "").strip()
+    password = data.get("password") or ""
+    if not verify_password(username, password):
+        LOGIN_ATTEMPTS[ip].append(now)
+        return web.json_response({"error": "Invalid username or password"}, status=401)
+
+    token = sign_session(username.lower())
+    resp = web.json_response({"ok": True, "user": username.lower()})
+    resp.set_cookie(COOKIE_NAME, token, httponly=True, samesite="Lax", max_age=SESSION_TTL, path="/")
+    return resp
+
+
+async def handle_logout(request: web.Request):
+    resp = web.json_response({"ok": True})
+    resp.del_cookie(COOKIE_NAME, path="/")
+    return resp
+
+
+async def handle_get_doc(request: web.Request):
+    await require_auth(request)
+    content = TEX_FILE.read_text(encoding="utf-8") if TEX_FILE.exists() else ""
+    mtime = TEX_FILE.stat().st_mtime if TEX_FILE.exists() else 0
+    pages = 0
+    if not PDF_FILE.exists() and TEX_FILE.exists():
+        async with compile_lock:
+            res = await asyncio.to_thread(run_latex_sync)
+            pages = res.get("pages", 0)
+    elif PDF_FILE.exists():
+        try:
+            info = subprocess.check_output(["pdfinfo", str(PDF_FILE)], text=True, timeout=5)
+            m = re.search(r"Pages:\s+(\d+)", info)
+            if m:
+                pages = int(m.group(1))
+        except Exception:
+            pass
+    return web.json_response(
+        {
+            "ok": True,
+            "filename": TEX_FILE.name,
+            "content": content,
+            "mtime": mtime,
+            "pages": pages,
+            "pdf_ts": int(PDF_FILE.stat().st_mtime * 1000) if PDF_FILE.exists() else 0,
+            "compiler": LATEX_COMPILER,
+            "overleaf_configured": bool(os.environ.get("OVERLEAF_PROJECT_ID")),
+        }
+    )
+
+
+async def handle_save_compile(request: web.Request):
+    await require_auth(request)
+    data = await request.json()
+    content = data.get("content", "")
+    if not content or "\\documentclass" not in content:
+        return web.json_response({"error": "Invalid LaTeX document (missing \\documentclass)"}, status=400)
+    save_tex_atomic(content)
+    async with compile_lock:
+        res = await asyncio.to_thread(run_latex_sync)
+    return web.json_response(res)
+
+
+async def handle_get_pdf(request: web.Request):
+    await require_auth(request)
+    if not PDF_FILE.exists():
+        raise web.HTTPNotFound(text="PDF not found")
+    resp = web.FileResponse(PDF_FILE)
+    resp.headers["Cache-Control"] = "no-store"
+    if request.query.get("download") == "1":
+        resp.headers["Content-Disposition"] = f'attachment; filename="{PDF_FILE.name}"'
+    return resp
+
+
+async def handle_download_tex(request: web.Request):
+    await require_auth(request)
+    resp = web.FileResponse(TEX_FILE)
+    resp.headers["Content-Disposition"] = f'attachment; filename="{TEX_FILE.name}"'
+    return resp
+
+
+async def handle_sync_overleaf(request: web.Request):
+    await require_auth(request)
+    if not SYNC_OVERLEAF_SCRIPT.exists():
+        return web.json_response({"error": "Sync script not found"}, status=404)
+    p = await asyncio.to_thread(
+        subprocess.run,
+        ["python3", str(SYNC_OVERLEAF_SCRIPT), str(TEX_FILE)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=60,
+    )
+    return web.json_response({"ok": p.returncode == 0, "output": p.stdout.strip()})
+
+
+def build_history_payload():
+    active = history_store.get_session(acp_client.session_id) or history_store.get_active_session()
+    return {
+        "sessionId": active["id"] if active else acp_client.session_id,
+        "messages": (active or {}).get("messages") or [],
+        "sessions": history_store.summaries(),
+    }
+
+
+async def handle_ws(request: web.Request):
+    await require_auth(request)
+    ws = web.WebSocketResponse(max_msg_size=8 * 1024 * 1024, heartbeat=25)
+    await ws.prepare(request)
+    ACTIVE_WS.add(ws)
+
+    try:
+        async with acp_client.lock:
+            await acp_client.ensure_started()
+        await safe_ws_send(
+            ws,
+            {
+                "type": "ready",
+                "protocol": f"ACP v1 ({' '.join(ACP_COMMAND)})",
+                "availableModels": acp_client.available_models,
+                "currentModelId": acp_client.current_model,
+                **build_history_payload(),
+            },
+        )
+    except Exception as exc:
+        await safe_ws_send(ws, {"type": "error", "message": f"Failed to start ACP agent: {exc}"})
+
+    try:
+        async for msg in ws:
+            if msg.type != WSMsgType.TEXT:
+                continue
+            try:
+                data = json.loads(msg.data)
+            except Exception:
+                continue
+            action = data.get("action")
+
+            if action == "new_session":
+                try:
+                    async with acp_client.lock:
+                        info = await acp_client.new_session()
+                    await safe_ws_send(ws, {"type": "session_reset", **info, **build_history_payload()})
+                except Exception as exc:
+                    await safe_ws_send(ws, {"type": "error", "message": f"Failed to reset session: {exc}"})
+
+            elif action == "switch_session":
+                target_sid = (data.get("sessionId") or "").strip()
+                if not target_sid:
+                    continue
+                async with acp_client.lock:
+                    await acp_client.ensure_started()
+                    if not await acp_client.try_load_session(target_sid):
+                        history_store.set_active(target_sid)
+                await safe_ws_send(
+                    ws,
+                    {
+                        "type": "session_switched",
+                        "availableModels": acp_client.available_models,
+                        "currentModelId": acp_client.current_model,
+                        **build_history_payload(),
+                    },
+                )
+
+            elif action == "permission_reply":
+                acp_client.resolve_permission(data.get("permId", ""), data.get("optionId"))
+
+            elif action == "mark_applied":
+                sid = data.get("sessionId") or acp_client.session_id
+                msg_id = data.get("msgId")
+                if sid and msg_id:
+                    history_store.mark_edits_applied(sid, msg_id, data.get("editIds") or [])
+
+            elif action == "pull_disk":
+                if not TEX_FILE.exists():
+                    await safe_ws_send(ws, {"type": "error", "message": f"File not found: {TEX_FILE.name}"})
+                else:
+                    await safe_ws_send(
+                        ws, {"type": "disk_content", "content": TEX_FILE.read_text(encoding="utf-8"), "filename": TEX_FILE.name}
+                    )
+
+            elif action == "sync_disk":
+                content = data.get("content", "")
+                compile_pdf = bool(data.get("compile_pdf", True))
+                if not content or "\\documentclass" not in content:
+                    await safe_ws_send(ws, {"type": "error", "message": "Invalid LaTeX content"})
+                    continue
+                save_tex_atomic(content)
+                if compile_pdf:
+                    threading.Thread(target=run_latex_sync, daemon=True).start()
+                await safe_ws_send(
+                    ws, {"type": "sync_ok", "bytes": len(content.encode("utf-8")), "filename": TEX_FILE.name}
+                )
+
+            elif action == "prompt":
+                instruction = (data.get("instruction") or "").strip()
+                doc = data.get("document") or ""
+                selection = data.get("selection") or ""
+                sel_from = data.get("selection_from")
+                sel_to = data.get("selection_to")
+                sel_label = (data.get("selection_label") or "").strip()
+                model_id = (data.get("modelId") or "").strip()
+                if not instruction or not doc:
+                    await safe_ws_send(ws, {"type": "error", "message": "Prompt or document is empty"})
+                    continue
+
+                async with acp_client.lock:
+                    await acp_client.ensure_started()
+                cur_sid = acp_client.session_id
+
+                history_store.append_message(
+                    cur_sid,
+                    {
+                        "id": f"u_{int(time.time()*1000)}_{secrets.token_hex(3)}",
+                        "role": "user",
+                        "text": instruction,
+                        "selection_label": sel_label,
+                        "ts": int(time.time()),
+                    },
+                )
+
+                sel_block = f"\n\n[User-selected LaTeX snippet (focus edits here)]:\n```latex\n{selection}\n```" if selection.strip() else ""
+                prompt_text = (
+                    "You are a professional LaTeX editing Copilot connected to the user's local Overleaf/Studio editor via official ACP v1.\n"
+                    "Rules:\n"
+                    "1. You may use read-only workspace tools if needed to verify facts, but DO NOT directly overwrite the target .tex file on disk — return all edits via the JSON `edits` array below so the editor animates and applies them cleanly.\n"
+                    "2. Keep all facts, numbers, and LaTeX syntax 100% valid (escape % as \\%, preserve existing macros and page budget).\n"
+                    "3. Respond in the same language as the user's instruction, with ONLY a single valid JSON object:\n"
+                    '{"reply": "Concise explanation of your changes or feedback", "edits": [{"target": "Exact contiguous substring from the source document (unique match)", "replacement": "Replacement LaTeX text", "reason": "Brief reason"}]}\n'
+                    "4. If the user only asks a question/review without requesting edits, return `edits: []`.\n"
+                    "5. Every `target` must match the source document verbatim (exact backslashes, spaces, punctuation).\n\n"
+                    f"[User instruction]: {instruction}"
+                    f"{sel_block}\n\n"
+                    f"[Current full LaTeX document]:\n```latex\n{doc}\n```"
+                )
+
+                async def _run_prompt_turn(
+                    _prompt_text=prompt_text,
+                    _model_id=model_id,
+                    _doc=doc,
+                    _sel_from=sel_from,
+                    _sel_to=sel_to,
+                ):
+                    t0 = time.time()
+                    await safe_ws_send(ws, {"type": "status", "message": "Sent to local ACP v1 agent..."})
+
+                    async def _on_event(kind, payload_obj):
+                        await safe_ws_send(ws, {"type": "stream", "kind": kind, **payload_obj})
+
+                    async def _on_tick(elapsed):
+                        await safe_ws_send(ws, {"type": "tick", "elapsed": elapsed})
+
+                    async def _on_perm(perm_obj):
+                        await safe_ws_send(ws, {"type": "permission_request", **perm_obj})
+
+                    try:
+                        turn = await acp_client.prompt_edit(_prompt_text, _model_id, _on_event, _on_tick, _on_perm)
+                        elapsed = round(time.time() - t0, 1)
+                        raw_reply = turn["raw_reply"]
+                        thought = turn["thought"]
+                        tools = turn["tools"]
+                        acp_res = turn["acp_res"] or {}
+                        stop_reason = acp_res.get("stopReason") or "end_turn"
+                        parsed = extract_json_object(raw_reply)
+
+                        if not isinstance(parsed, dict):
+                            if raw_reply.strip():
+                                reply_text = raw_reply.strip()
+                            else:
+                                failed = [t.get("title") or t.get("name") for t in tools if t.get("status") == "failed"]
+                                hint = f" (stopReason={stop_reason}" + (f", failed={', '.join(failed)}" if failed else "") + ")"
+                                reply_text = f"No text output returned{hint}. Inspect the tool cards above or follow up."
+                            edits = []
+                        else:
+                            reply_text = parsed.get("reply") or "Proposed edits ready to apply."
+                            edits = resolve_edit_positions(_doc, parsed.get("edits") or [], _sel_from, _sel_to)
+
+                        asst_msg = {
+                            "id": f"a_{int(time.time()*1000)}_{secrets.token_hex(3)}",
+                            "role": "assistant",
+                            "ts": int(time.time()),
+                            "thought": thought,
+                            "tools": tools,
+                            "reply": reply_text,
+                            "edits": edits,
+                            "elapsed": elapsed,
+                            "usage": acp_res.get("usage"),
+                            "modelId": acp_client.current_model,
+                        }
+                        history_store.append_message(acp_client.session_id, asst_msg)
+
+                        await safe_ws_send(
+                            ws,
+                            {
+                                "type": "result",
+                                "sessionId": acp_client.session_id,
+                                "message": asst_msg,
+                                "sessions": history_store.summaries(),
+                            },
+                        )
+                    except Exception as exc:
+                        await safe_ws_send(ws, {"type": "error", "message": f"ACP error: {exc}"})
+
+                asyncio.create_task(_run_prompt_turn())
+    finally:
+        ACTIVE_WS.discard(ws)
+    return ws
+
+
+async def disk_watcher_task(app):
+    global last_known_mtime
+    while True:
+        await asyncio.sleep(2.0)
+        try:
+            if not TEX_FILE.exists():
+                continue
+            cur_mtime = TEX_FILE.stat().st_mtime
+            if cur_mtime > last_known_mtime + 0.01:
+                last_known_mtime = cur_mtime
+                content = TEX_FILE.read_text(encoding="utf-8")
+                for ws in list(ACTIVE_WS):
+                    await safe_ws_send(
+                        ws,
+                        {
+                            "type": "disk_updated",
+                            "content": content,
+                            "mtime": cur_mtime,
+                            "pdf_ts": int(time.time() * 1000),
+                        },
+                    )
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+
+
+async def on_startup(app):
+    app["watcher"] = asyncio.create_task(disk_watcher_task(app))
+
+
+async def on_shutdown(app):
+    app["watcher"].cancel()
+    await acp_client.close()
+
+
+def create_app():
+    app = web.Application(client_max_size=16 * 1024 * 1024)
+    app.router.add_get("/", handle_index)
+    app.router.add_get("/api/auth", handle_auth_status)
+    app.router.add_post("/api/login", handle_login)
+    app.router.add_post("/api/logout", handle_logout)
+    app.router.add_get("/api/doc", handle_get_doc)
+    app.router.add_post("/api/compile", handle_save_compile)
+    app.router.add_get("/api/pdf", handle_get_pdf)
+    app.router.add_get("/api/tex", handle_download_tex)
+    app.router.add_post("/api/sync-overleaf", handle_sync_overleaf)
+    app.router.add_get("/ws", handle_ws)
+    app.on_startup.append(on_startup)
+    app.on_shutdown.append(on_shutdown)
+    return app
+
+
+if __name__ == "__main__":
+    print(f"Overleaf ACP Copilot listening on http://{BIND_HOST}:{BIND_PORT} | ACP={' '.join(ACP_COMMAND)} | TEX={TEX_FILE}")
+    web.run_app(create_app(), host=BIND_HOST, port=BIND_PORT)

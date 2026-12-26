@@ -1,0 +1,72 @@
+# Optional stock Overleaf Community Edition (2026+) + MongoDB 8.0 + Redis 7 template.
+# Pulls official upstream images; does NOT redistribute Overleaf source code.
+#
+# Quick start:
+#   1. Generate secrets in .overleaf.env:
+#        echo "OVERLEAF_INVITE_TOKEN_SECRET=$(openssl rand -base64 32)" > .overleaf.env
+#        echo "SESSION_SECRET=$(openssl rand -base64 32)" >> .overleaf.env
+#   2. docker compose -f docker-compose.overleaf.yml up -d
+#   3. Open http://127.0.0.1:8880/launchpad to create your admin account.
+#   4. Run ./scripts/install_overleaf_embed.sh to attach the zero-proxy ACP Copilot widget.
+
+services:
+  overleaf:
+    image: sharelatex/sharelatex:latest
+    container_name: overleaf
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8880:80"
+    stop_grace_period: 60s
+    env_file:
+      - .overleaf.env
+    volumes:
+      - ./data/overleaf:/var/lib/overleaf
+      # Optionally mount host CJK / serif fonts read-only:
+      # - ~/.local/share/fonts:/usr/local/share/fonts/custom:ro
+    environment:
+      OVERLEAF_APP_NAME: "Local Overleaf CE"
+      OVERLEAF_MONGO_URL: "mongodb://mongo/sharelatex"
+      OVERLEAF_REDIS_HOST: "redis"
+      REDIS_HOST: "redis"
+      OVERLEAF_SITE_URL: "http://127.0.0.1:8880"
+      OVERLEAF_ALLOW_PUBLIC_ACCESS: "false"
+      OVERLEAF_ALLOW_ANONYMOUS_READ_AND_WRITE_SHARING: "false"
+      EMAIL_CONFIRMATION_DISABLED: "true"
+      ENABLED_LINKED_FILE_TYPES: "project_file,project_output_file"
+      ENABLE_CONVERSIONS: "true"
+
+  mongo:
+    image: mongo:8.0
+    container_name: overleaf-mongo
+    restart: unless-stopped
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - ./data/mongo:/data/db
+    healthcheck:
+      test: >
+        mongosh --quiet --eval "
+          try { if (rs.status().ok === 1) quit(0); }
+          catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}); }
+          quit(rs.status().ok === 1 ? 0 : 1);
+        "
+      interval: 5s
+      timeout: 10s
+      retries: 12
+      start_period: 5s
+
+  redis:
+    image: redis:7
+    container_name: overleaf-redis
+    restart: unless-stopped
+    volumes:
+      - ./data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

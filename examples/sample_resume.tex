@@ -1,0 +1,40 @@
+% !TEX TS-program = xelatex
+% !TEX encoding = UTF-8 Unicode
+\documentclass[10pt,a4paper]{article}
+
+\usepackage{geometry}
+\geometry{left=0.6in, right=0.6in, top=0.5in, bottom=0.5in, nohead}
+\usepackage{xcolor}
+\usepackage[hidelinks,bookmarks=false,pdfpagemode=UseNone]{hyperref}
+\usepackage{titlesec}
+\usepackage{enumitem}
+
+\definecolor{navy}{HTML}{0F294A}
+\definecolor{accent}{HTML}{1A4B8C}
+\newcommand{\hl}[1]{\textbf{\textcolor{accent}{#1}}}
+
+\titleformat{\section}{\large\bfseries\color{navy}}{}{0em}{}[\vspace{-0.3ex}{\color{navy}\titlerule[0.6pt]}]
+\setlist[itemize]{leftmargin=1.3em, itemsep=2pt, topsep=2pt}
+
+\begin{document}
+\pagenumbering{gobble}
+
+\begin{center}
+  {\LARGE\bfseries\color{navy} Alex Chen}\\[4pt]
+  {\small alex.chen@example.com \;\textperiodcentered\; github.com/alexchen \;\textperiodcentered\; Staff Machine Learning Engineer}
+\end{center}
+
+\section{Summary}
+Machine learning systems engineer with 5+ years of experience across LLM post-training, multimodal alignment, and evaluation infrastructure.
+
+\section{Experience}
+\noindent\textbf{Acme AI Labs} \hfill \textit{2023.03 -- Present}
+\begin{itemize}
+  \item \textbf{Post-Training \& RLVR Pipeline}: Designed an asynchronous verifiable-reward RL pipeline improving math and coding pass@1 by \hl{+14.2pp} while reducing rollout latency by \hl{3.1$\times$}.
+  \item \textbf{Evaluation Infrastructure}: Built an automated NLL/BPB and contamination-screening platform covering \hl{120+ benchmarks} across internal and open-weight models.
+\end{itemize}
+
+\section{Education}
+\noindent\textbf{Example University} --- M.S. in Computer Science \hfill \textit{2020.09 -- 2023.01}
+
+\end{document}
