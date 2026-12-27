@@ -47,6 +47,9 @@
   #pane-editor { flex: 0 0 41%; border-right: 1px solid var(--border); background: #fff; }
   #pane-pdf { flex: 1 1 30%; border-right: 1px solid var(--border); background: #525659; }
   #pane-agy { flex: 0 0 29%; min-width: 360px; background: var(--ivory); }
+  body.hide-tex #pane-editor, body.hide-tex #resizer-1 { display: none !important; }
+  body.hide-tex #pane-pdf { flex: 1 1 auto !important; }
+  .tb-btn.active { background: var(--emerald); border-color: #14b8a6; }
 
   .editor-wrap { position: relative; flex: 1; display: flex; min-height: 0; overflow: hidden; background: #fff; }
   .gutter { width: 46px; padding: 14px 8px 40px 0; text-align: right; user-select: none; overflow: hidden; background: #f8f7f4; border-right: 1px solid #ece8df; color: #94a3b8; font-family: var(--mono); font-size: 12.5px; line-height: 1.65; flex-shrink: 0; }
@@ -157,6 +160,7 @@
       <span class="status-pill ok" id="compile-status">Ready</span>
     </div>
     <div class="tb-right">
+      <button class="tb-btn" id="btn-toggle-tex" title="Hide or show the left .tex editor pane">🙈 Hide .tex</button>
       <button class="tb-btn primary" id="btn-compile">⚡ Compile (⌘S)</button>
       <button class="tb-btn" id="btn-undo">↩ Undo</button>
       <button class="tb-btn green" id="btn-sync-ol" style="display:none;">⇄ Sync Overleaf</button>
@@ -357,6 +361,11 @@
       return { applied: false, alreadyApplied: false };
     }
     const from = span.from, to = span.to, matchedStr = doc.slice(from, to);
+    if (document.body.classList.contains("hide-tex")) {
+      texInput.value = doc.slice(0, from) + (edit.replacement || "") + doc.slice(to);
+      renderEditor();
+      return { applied: true, alreadyApplied: false };
+    }
     texInput.scrollTo({ top: Math.max(0, (doc.slice(0, from).split("\n").length - 1) * 20.6 - texInput.clientHeight * 0.38), behavior: "smooth" });
     liveBannerTxt.textContent = edit.reason ? `ACP Editing: ${edit.reason}` : "ACP Editing..."; liveBanner.classList.add("show");
     animState = { mode: "del", start: from, end: to }; renderEditor(); await sleep(440);
@@ -534,6 +543,15 @@
   $("login-form").addEventListener("submit", async (e) => { e.preventDefault(); $("login-err").textContent = ""; const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: $("u-input").value, password: $("p-input").value }) }); const d = await r.json(); if (r.ok) showApp(); else $("login-err").textContent = d.error || "Login failed"; });
   $("btn-logout").addEventListener("click", async () => { await fetch("/api/logout", { method: "POST" }); if (ws) ws.close(); showLogin(); });
   $("btn-compile").addEventListener("click", saveAndCompile);
+  const btnToggleTex = $("btn-toggle-tex");
+  const applyHideTex = (hidden) => {
+    document.body.classList.toggle("hide-tex", hidden);
+    btnToggleTex.classList.toggle("active", hidden);
+    btnToggleTex.textContent = hidden ? "📝 Show .tex" : "🙈 Hide .tex";
+    try { localStorage.setItem("overleaf_acp_hide_tex", hidden ? "1" : "0"); } catch (e) {}
+  };
+  btnToggleTex.addEventListener("click", () => applyHideTex(!document.body.classList.contains("hide-tex")));
+  try { if (localStorage.getItem("overleaf_acp_hide_tex") === "1") applyHideTex(true); } catch (e) {}
   $("btn-sync-ol").addEventListener("click", () => syncToOverleaf(false));
   $("btn-new-sess").addEventListener("click", () => wsReady && ws.send(JSON.stringify({ action: "new_session" })));
   btnProxy.addEventListener("click", async () => {

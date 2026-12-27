@@ -31,6 +31,10 @@
 .pdfjs-viewer #sidebarContainer, .pdfjs-viewer #viewsManager, .pdfjs-viewer .viewsManager,
 [class*="outline-pane"], [class*="file-outline"] { display: none !important; }
 .pdfjs-viewer #viewerContainer { inset-inline-start: 0 !important; left: 0 !important; }
+body.acp-hide-tex #ide-redesign-editor-panel { width: 0 !important; min-width: 0 !important; max-width: 0 !important; flex: 0 0 0px !important; overflow: hidden !important; opacity: 0 !important; pointer-events: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
+body.acp-hide-tex #ide-redesign-pdf-panel { flex: 1 1 100% !important; width: 100% !important; max-width: 100% !important; }
+body.acp-hide-tex.acp-drawer-open #ide-redesign-pdf-panel { padding-right: 458px !important; box-sizing: border-box !important; }
+body.acp-hide-tex [aria-label="Go to code location in PDF"], body.acp-hide-tex [aria-label*="Go to PDF location in code"] { display: none !important; }
 
 #acp-copilot-fab {
   position: fixed; right: 22px; bottom: 22px; z-index: 99990;
@@ -301,6 +305,11 @@
     const from = span.from;
     const to = span.to;
 
+    if (document.body.classList.contains("acp-hide-tex")) {
+      view.dispatch({ changes: { from, to, insert: edit.replacement || "" } });
+      return { applied: true, alreadyApplied: false };
+    }
+
     view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
     await sleep(140);
 
@@ -436,6 +445,7 @@
     <div class="acp-bar">
       <span class="acp-pill" id="acp-ctx">📄 Full document</span>
       <div style="display:flex;gap:5px;">
+        <button class="acp-mbtn" id="acp-hide-tex" title="Hide or show Overleaf .tex source pane">🙈 Hide .tex</button>
         <button class="acp-mbtn" id="acp-pull">↓ Pull Disk</button>
         <button class="acp-mbtn" id="acp-push">↑ Save Disk</button>
       </div>
@@ -821,7 +831,19 @@
     const vm = document.querySelector("#viewsManager:not(.hidden), .viewsManager:not(.hidden)"); if (vm) vm.classList.add("hidden");
   }, 500);
 
-  const toggle = (force) => { const open = force !== undefined ? force : !drawer.classList.contains("open"); drawer.classList.toggle("open", open); if (open) setTimeout(() => promptInput.focus(), 120); };
+  const toggle = (force) => { const open = force !== undefined ? force : !drawer.classList.contains("open"); drawer.classList.toggle("open", open); document.body.classList.toggle("acp-drawer-open", open); if (open) setTimeout(() => promptInput.focus(), 120); };
+  const hideTexBtn = drawer.querySelector("#acp-hide-tex");
+  const applyHideTex = (hidden) => {
+    document.body.classList.toggle("acp-hide-tex", hidden);
+    hideTexBtn.textContent = hidden ? "📝 Show .tex" : "🙈 Hide .tex";
+    hideTexBtn.style.background = hidden ? "#0f766e" : "";
+    hideTexBtn.style.color = hidden ? "#fff" : "";
+    hideTexBtn.style.borderColor = hidden ? "#0f766e" : "";
+    try { localStorage.setItem("overleaf_acp_embed_hide_tex", hidden ? "1" : "0"); } catch (e) {}
+    setTimeout(() => window.dispatchEvent(new Event("resize")), 80);
+  };
+  hideTexBtn.addEventListener("click", () => applyHideTex(!document.body.classList.contains("acp-hide-tex")));
+  try { if (localStorage.getItem("overleaf_acp_embed_hide_tex") === "1") applyHideTex(true); } catch (e) {}
   fab.addEventListener("click", () => toggle());
   drawer.querySelector("#acp-close").addEventListener("click", () => toggle(false));
   drawer.querySelector("#acp-undo").addEventListener("click", undoLastApply);
