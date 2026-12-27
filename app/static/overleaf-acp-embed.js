@@ -122,16 +122,33 @@ body.acp-hide-tex [aria-label="Go to code location in PDF"], body.acp-hide-tex [
 .acp-ts.run { background:#dbeafe; color:#1d4ed8; } .acp-ts.ok { background:#dcfce7; color:#15803d; } .acp-ts.err { background:#fee2e2; color:#b91c1c; }
 .acp-tb { padding:6px 8px; border-top:1px solid #e2e8f0; font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10.5px; line-height:1.42; color:#334155; max-height:180px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
 .acp-tsec { font-size:10px; font-weight:700; color:#64748b; text-transform:uppercase; margin:3px 0 2px; }
-.acp-diff { margin-top:8px; border:1px solid #dbe2ec; border-radius:8px; overflow:hidden; background:#fafbfc; }
-.acp-dh { display:flex; justify-content:space-between; padding:6px 9px; background:#f1f5f9; border-bottom:1px solid #e2e8f0; font-size:11px; font-weight:600; color:#334155; gap:6px; }
-.acp-db { padding:7px 9px; font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:11px; line-height:1.45; max-height:175px; overflow-y:auto; word-break:break-all; white-space:pre-wrap; }
-.acp-del { background:#fee2e2; color:#991b1b; text-decoration:line-through; padding:3px 6px; border-radius:4px; margin-bottom:4px; border-left:3px solid #dc2626; }
-.acp-add { background:#dcfce7; color:#166534; padding:3px 6px; border-radius:4px; border-left:3px solid #16a34a; }
-.acp-da { display:flex; gap:6px; padding:6px 9px; background:#fff; border-top:1px solid #e2e8f0; }
-.acp-bone { flex:1; padding:6px 10px; border:none; border-radius:6px; background:linear-gradient(135deg,#0f766e 0%,#10b981 100%); color:#fff; font-size:11.5px; font-weight:600; cursor:pointer; }
-.acp-bone.done { background:#64748b; } .acp-bone:disabled { background:#94a3b8; cursor:default; }
-.acp-ball { width:100%; margin-top:8px; padding:8px 12px; border:none; border-radius:8px; background:linear-gradient(135deg,#1d4ed8 0%,#0f766e 100%); color:#fff; font-size:12.5px; font-weight:700; cursor:pointer; box-shadow:0 4px 12px rgba(29,78,216,.22); }
-.acp-meta { font-size:10.5px; color:#64748b; margin-top:5px; }
+.acp-diffs { margin-top:8px; border:1px solid #e4e4e7; border-radius:9px; background:#fafafa; overflow:hidden; }
+.acp-diffs-bar { display:flex; align-items:center; justify-content:space-between; padding:5px 9px; background:#f4f4f5; border-bottom:1px solid #e4e4e7; font-size:11px; color:#52525b; font-weight:600; }
+.acp-diff { border-bottom:1px solid #ececee; background:#fff; }
+.acp-diff:last-child { border-bottom:none; }
+.acp-diff summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:6px; padding:6px 9px; min-height:32px; user-select:none; }
+.acp-diff summary::-webkit-details-marker { display:none; }
+.acp-diff summary:hover { background:#fafafa; }
+.acp-d-chev { font-size:9px; color:#a1a1aa; transition:transform .16s ease; flex-shrink:0; }
+.acp-diff[open] .acp-d-chev { transform:rotate(90deg); color:#52525b; }
+.acp-d-ln { font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10px; color:#71717a; background:#f4f4f5; padding:1px 5px; border-radius:4px; flex-shrink:0; }
+.acp-d-rsn { flex:1; min-width:0; font-size:11.5px; color:#27272a; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.acp-d-stat { font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10px; display:inline-flex; gap:4px; flex-shrink:0; }
+.acp-d-stat .dm { color:#be123c; } .acp-d-stat .dp { color:#15803d; }
+.acp-db { padding:7px 10px 8px; border-top:1px solid #f4f4f5; background:#fcfcfd; font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10.8px; line-height:1.58; color:#52525b; max-height:140px; overflow-y:auto; white-space:pre-wrap; word-break:break-word; }
+.acp-db .ctx { color:#a1a1aa; }
+.acp-db del { background:rgba(225,29,72,.09); color:#9f1239; text-decoration:line-through; text-decoration-color:rgba(159,18,57,.45); padding:0 3px; border-radius:3px; }
+.acp-db ins { background:rgba(16,185,129,.11); color:#065f46; text-decoration:none; padding:0 3px; border-radius:3px; }
+.acp-bone { padding:2.5px 9px; border:1px solid #18181b; border-radius:6px; background:#18181b; color:#fff; font-size:10.8px; font-weight:600; cursor:pointer; flex-shrink:0; transition:all .14s; }
+.acp-bone:hover { background:#27272a; }
+.acp-bone.done { background:transparent; color:#71717a; border-color:#e4e4e7; font-weight:500; }
+.acp-bone.done:hover { color:#18181b; border-color:#a1a1aa; background:#f4f4f5; }
+.acp-bone:disabled { opacity:.5; cursor:wait; }
+.acp-ball { padding:3px 10px; border:1px solid #18181b; border-radius:6px; background:#18181b; color:#fff; font-size:11px; font-weight:600; cursor:pointer; transition:all .14s; }
+.acp-ball:hover { background:#27272a; }
+.acp-ball.done { background:transparent; color:#71717a; border-color:#e4e4e7; font-weight:500; }
+.acp-ball:disabled { opacity:.5; cursor:wait; }
+.acp-meta { font-size:10.5px; color:#a1a1aa; margin-top:5px; }
 .acp-in { padding:10px 12px 12px; background:#fff; border-top:1px solid #e2ddd3; }
 .acp-irow { display:flex; gap:8px; align-items:flex-end; }
 #acp-prompt { flex:1; min-height:52px; max-height:130px; resize:vertical; padding:8px 10px; border:1px solid #cbd5e1; border-radius:9px; font-size:12.5px; font-family:inherit; background:#fcfbf8; color:#0f172a; outline:none; }
@@ -580,46 +597,58 @@ body.acp-hide-tex [aria-label="Go to code location in PDF"], body.acp-hide-tex [
     if (m.modelId) meta.push(m.modelId);
     if (meta.length) html += `<div class="acp-meta">${escapeHtml(meta.join(" · "))}</div>`;
 
-    const singleMode = edits.length === 1;
-    edits.forEach((e, idx) => {
-      const btnTxt = e.applied
-        ? "✅ Applied · Locate"
-        : (singleMode ? "✨ Animate Apply + Recompile" : "✨ Apply Only This");
-      html += `
-        <div class="acp-diff">
-          <div class="acp-dh"><span>Edit #${idx + 1}${e.line > 0 ? ` · L${e.line}` : ""}</span><span style="color:#1d4ed8;">${escapeHtml(e.reason || "")}</span></div>
-          <div class="acp-db"><div class="acp-del">- ${escapeHtml(e.target)}</div><div class="acp-add">+ ${escapeHtml(e.replacement)}</div></div>
-          <div class="acp-da"><button class="acp-bone${e.applied ? " done" : ""}" data-single="${idx}">${btnTxt}</button></div>
-        </div>`;
-    });
+    function buildInlineDiffHtml(oldStr, newStr) {
+      const a = String(oldStr || ""), b = String(newStr || "");
+      let p = 0; const minL = Math.min(a.length, b.length);
+      while (p < minL && a[p] === b[p]) p++;
+      let s = 0; while (s < minL - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+      const pre = a.slice(Math.max(0, p - 22), p), suf = s > 0 ? a.slice(a.length - s, Math.min(a.length, a.length - s + 22)) : "";
+      const rm = a.slice(p, a.length - s), ins = b.slice(p, b.length - s);
+      const preH = (p > 22 ? "…" : "") + escapeHtml(pre), sufH = escapeHtml(suf) + (s > 22 ? "…" : "");
+      return { rmN: rm.length, addN: ins.length, html: `${preH ? `<span class="ctx">${preH}</span>` : ""}${rm ? `<del>${escapeHtml(rm)}</del>` : ""}${rm && ins ? " " : ""}${ins ? `<ins>${escapeHtml(ins)}</ins>` : ""}${sufH ? `<span class="ctx">${sufH}</span>` : ""}` };
+    }
 
     const allApplied = edits.length > 0 && edits.every((e) => e.applied);
-    if (edits.length > 1) {
-      html += `<button class="acp-ball">${allApplied ? `✅ All ${edits.length} edits applied` : `⚡ Apply All (${edits.length}) + Recompile`}</button>`;
+    if (edits.length) {
+      html += `<div class="acp-diffs">`;
+      if (edits.length > 1) {
+        html += `<div class="acp-diffs-bar"><span>${edits.length} edits</span><button class="acp-ball${allApplied ? " done" : ""}">${allApplied ? "✓ Applied" : "Apply all"}</button></div>`;
+      }
+      edits.forEach((e, idx) => {
+        const d = buildInlineDiffHtml(e.target, e.replacement);
+        const openAttr = (!e.applied && edits.length === 1) ? " open" : "";
+        html += `
+          <details class="acp-diff"${openAttr}>
+            <summary>
+              <span class="acp-d-chev">▸</span>
+              ${e.line > 0 ? `<span class="acp-d-ln">L${e.line}</span>` : ""}
+              <span class="acp-d-rsn" title="${escapeHtml(e.reason || "")}">${escapeHtml(e.reason || `Edit #${idx + 1}`)}</span>
+              <span class="acp-d-stat">${d.rmN ? `<span class="dm">-${d.rmN}</span>` : ""}${d.addN ? `<span class="dp">+${d.addN}</span>` : ""}</span>
+              <button type="button" class="acp-bone${e.applied ? " done" : ""}" data-single="${idx}">${e.applied ? "✓ Applied" : "Apply"}</button>
+            </summary>
+            <div class="acp-db">${d.html}</div>
+          </details>`;
+      });
+      html += `</div>`;
     }
     container.innerHTML = html;
 
     const refreshButtons = () => {
       container.querySelectorAll("[data-single]").forEach((b) => {
         const i = parseInt(b.getAttribute("data-single"), 10);
-        if (edits[i] && edits[i].applied) {
-          b.classList.add("done");
-          b.textContent = "✅ Applied · Locate";
-        }
+        if (edits[i] && edits[i].applied) { b.classList.add("done"); b.textContent = "✓ Applied"; const det = b.closest("details"); if (det) det.open = false; }
       });
       const ab = container.querySelector(".acp-ball");
-      if (ab && edits.every((e) => e.applied)) {
-        ab.textContent = `✅ All ${edits.length} edits applied`;
-        ab.style.background = "#64748b";
-      }
+      if (ab && edits.every((e) => e.applied)) { ab.classList.add("done"); ab.textContent = "✓ Applied"; }
     };
 
     const singleBtns = Array.from(container.querySelectorAll("[data-single]"));
     singleBtns.forEach((btn) => {
-      btn.addEventListener("click", async () => {
+      btn.addEventListener("click", async (ev) => {
+        ev.preventDefault(); ev.stopPropagation();
         const idx = parseInt(btn.getAttribute("data-single"), 10);
         if (edits[idx].applied) { locateEditInEditor(edits[idx]); return; }
-        btn.disabled = true; btn.textContent = "⏳ Applying...";
+        btn.disabled = true; btn.textContent = "Applying…";
         await applyEditsWithAnimation([edits[idx]], m.id, true, autoSyncChk.checked);
         btn.disabled = false;
         refreshButtons();
@@ -628,11 +657,10 @@ body.acp-hide-tex [aria-label="Go to code location in PDF"], body.acp-hide-tex [
 
     const allBtn = container.querySelector(".acp-ball");
     if (allBtn) {
-      if (allApplied) allBtn.style.background = "#64748b";
       allBtn.addEventListener("click", async () => {
         const pending = edits.filter((e) => !e.applied);
         if (!pending.length) { locateEditInEditor(edits[0]); return; }
-        allBtn.disabled = true; allBtn.textContent = "✨ Streaming edits into editor...";
+        allBtn.disabled = true; allBtn.textContent = "Applying…";
         await applyEditsWithAnimation(pending, m.id, true, autoSyncChk.checked);
         allBtn.disabled = false;
         refreshButtons();
