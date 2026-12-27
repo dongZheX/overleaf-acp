@@ -1282,7 +1282,9 @@ async def handle_get_pdf(request: web.Request):
     if not PDF_FILE.exists():
         raise web.HTTPNotFound(text="PDF not found")
     resp = web.FileResponse(PDF_FILE)
-    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    resp.headers["Expires"] = "0"
     if request.query.get("download") == "1":
         resp.headers["Content-Disposition"] = f'attachment; filename="{PDF_FILE.name}"'
     return resp
@@ -1679,6 +1681,7 @@ def create_app():
     app.router.add_get("/api/doc", handle_get_doc)
     app.router.add_post("/api/compile", handle_save_compile)
     app.router.add_get("/api/pdf", handle_get_pdf)
+    app.router.add_get("/api/pdf/{ver}", handle_get_pdf)
     app.router.add_get("/api/tex", handle_download_tex)
     app.router.add_post("/api/sync-overleaf", handle_sync_overleaf)
     app.router.add_get("/api/proxy", handle_get_proxy)

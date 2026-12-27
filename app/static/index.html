@@ -66,7 +66,10 @@
   @keyframes flashDecay { 0%{background:rgba(16,185,129,.38)} 100%{background:rgba(16,185,129,0)} }
   #live-banner { display: none; position: absolute; top: 10px; right: 16px; z-index: 20; padding: 5px 12px; border-radius: 999px; background: linear-gradient(135deg, var(--navy) 0%, var(--emerald) 100%); color: #fff; font-size: 11.5px; font-weight: 600; align-items: center; gap: 7px; }
   #live-banner.show { display: inline-flex; }
+  #pane-pdf { position: relative; }
   #pdf-frame { flex: 1; width: 100%; border: none; background: #525659; }
+  #pdf-compiling { display: none; position: absolute; top: 44px; right: 16px; z-index: 25; padding: 5px 11px; border-radius: 999px; background: rgba(15,23,42,.88); color: #fff; font-size: 11px; font-weight: 600; align-items: center; gap: 6px; box-shadow: 0 6px 18px rgba(15,23,42,.28); backdrop-filter: blur(6px); }
+  #pdf-compiling.show { display: inline-flex; }
   #compile-log-bar { display: none; max-height: 140px; overflow: auto; padding: 8px 12px; background: #1e1e2e; color: #f87171; font-family: var(--mono); font-size: 11px; border-top: 2px solid #ef4444; white-space: pre-wrap; }
 
   .sess-bar { display:flex; align-items:center; gap:6px; padding:6px 10px; background:#ebe6dc; border-bottom:1px solid #dcd6ca; font-size:11px; }
@@ -203,6 +206,7 @@
     <div class="resizer" id="resizer-1"></div>
     <section class="pane" id="pane-pdf">
       <div class="pane-head"><span>📄 Live PDF Preview</span><span class="pane-sub" id="pdf-compiler">xelatex</span></div>
+      <div id="pdf-compiling"><span class="spin" style="border-color:rgba(255,255,255,.3);border-top-color:#60a5fa;width:11px;height:11px;"></span><span>Compiling PDF...</span></div>
       <iframe id="pdf-frame" title="PDF Preview"></iframe>
       <div id="compile-log-bar"></div>
     </section>
@@ -409,9 +413,12 @@
       const doneIds = appliedIds.concat(alreadyIds);
       if (doneIds.length && msgId && wsReady) ws.send(JSON.stringify({ action: "mark_applied", sessionId: currentSessionId, msgId, editIds: doneIds }));
       if (appliedIds.length) {
-        addMsg("system", `✨ Applied ${appliedIds.length}/${edits.length} edit(s), recompiling...`);
-        await saveAndCompile();
-        if (chkAutoOL.checked) syncToOverleaf(true);
+        const stMsg = addMsg("system", `⏳ Applied ${appliedIds.length}/${edits.length} edit(s), compiling PDF...`);
+        const res = await saveAndCompile();
+        if (res.ok) stMsg.innerHTML = `✅ Applied ${appliedIds.length}/${edits.length} edit(s) · PDF compiled (${res.pages} page(s), ${res.elapsed}s)`;
+        else if (res.status === 401) { stMsg.innerHTML = `🔒 Session expired, please sign in again.`; showLogin(); }
+        else stMsg.innerHTML = `❌ Applied edit(s), but compile failed: ${escHtml(res.error || "see log")}`;
+        if (res.ok && chkAutoOL.checked) syncToOverleaf(true, true);
       } else if (alreadyIds.length) {
         addMsg("system", "✅ Edit is already applied in the editor (highlighted).");
       } else {
@@ -420,26 +427,39 @@
     } finally { liveBanner.classList.remove("show"); isAnimating = false; }
   }
 
+  const pdfCompilingBadge = $("pdf-compiling");
+  let isCompiling = false, compileQueued = false;
+  const reloadPdfFrame = (ts) => { pdfFrame.src = `/api/pdf/r_${ts || Date.now()}.pdf#navpanes=0`; };
+
   async function loadDoc() {
     const r = await fetch("/api/doc"); if (r.status === 401) return showLogin();
     const d = await r.json();
     $("doc-title").textContent = `📝 ${d.filename}`; $("pdf-compiler").textContent = d.compiler || "xelatex";
     if (d.overleaf_configured) { $("btn-sync-ol").style.display = "inline-flex"; $("lbl-auto-ol").style.display = "inline-flex"; }
     texInput.value = d.content; animState = null; renderEditor(); updatePill();
-    pdfFrame.src = `/api/pdf?t=${d.pdf_ts || Date.now()}#navpanes=0`;
+    reloadPdfFrame(d.pdf_ts || Date.now());
     compileStatus.textContent = `${d.pages} page(s) · Ready`; compileStatus.className = "status-pill ok";
   }
 
   async function saveAndCompile() {
+    if (isCompiling) { compileQueued = true; return { ok: true, queued: true, pages: "-", elapsed: "queued" }; }
+    isCompiling = true;
     compileStatus.textContent = "⏳ Compiling..."; compileStatus.className = "status-pill"; compileLogBar.style.display = "none";
-    const r = await fetch("/api/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: texInput.value }) });
-    const d = await r.json();
-    if (d.ok) { compileStatus.textContent = `${d.pages} page(s) · 0 errors (${d.elapsed}s)`; compileStatus.className = "status-pill ok"; pdfFrame.src = `/api/pdf?t=${d.ts}#navpanes=0`; }
-    else { compileStatus.textContent = `❌ Build failed (${d.elapsed}s)`; compileStatus.className = "status-pill err"; compileLogBar.textContent = (d.errors || []).join("\n") + "\n\n" + (d.log_tail || ""); compileLogBar.style.display = "block"; }
+    if (pdfCompilingBadge) pdfCompilingBadge.classList.add("show");
+    let finalRes = { ok: false, error: "Unknown error" };
+    try {
+      const r = await fetch("/api/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: texInput.value }) });
+      if (r.status === 401) { compileStatus.textContent = "🔒 Auth expired"; compileStatus.className = "status-pill err"; return { ok: false, status: 401, error: "Unauthorized" }; }
+      const d = await r.json();
+      if (r.ok && d.ok) { compileStatus.textContent = `${d.pages} page(s) · 0 errors (${d.elapsed}s)`; compileStatus.className = "status-pill ok"; reloadPdfFrame(d.ts || Date.now()); finalRes = d; }
+      else { const errMsg = d.error || (d.errors || []).join("; ") || `HTTP ${r.status}`; compileStatus.textContent = `❌ Build failed${d.elapsed ? ` (${d.elapsed}s)` : ""}`; compileStatus.className = "status-pill err"; compileLogBar.textContent = errMsg + (d.log_tail ? "\n\n" + d.log_tail : ""); compileLogBar.style.display = "block"; finalRes = { ok: false, error: errMsg, status: r.status }; }
+    } catch (e) { compileStatus.textContent = "❌ Compile failed"; compileStatus.className = "status-pill err"; finalRes = { ok: false, error: e.message || String(e) }; }
+    finally { isCompiling = false; if (pdfCompilingBadge) pdfCompilingBadge.classList.remove("show"); if (compileQueued) { compileQueued = false; saveAndCompile(); } }
+    return finalRes;
   }
 
-  async function syncToOverleaf(silent = false) {
-    await fetch("/api/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: texInput.value }) });
+  async function syncToOverleaf(silent = false, skipCompile = false) {
+    if (!skipCompile) await fetch("/api/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: texInput.value }) });
     const r = await fetch("/api/sync-overleaf", { method: "POST" }); const d = await r.json();
     if (!silent) addMsg("system", d.ok ? "✅ Synced to Overleaf CE." : `❌ Sync failed: ${d.output || d.error}`);
   }
@@ -574,7 +594,7 @@
         if (d.ok !== false && !d.error) { wsReady = true; acpBadge.textContent = "ACP v1 Live"; showProxyMsg("ok", `✅ Saved (${d.proxy ? d.proxy.effective : "OK"}) & reloaded ACP agent.`); }
         else showProxyMsg("err", `⚠️ Saved, but ACP reload error: ${d.error}`);
       } else if (d.type === "disk_updated" && !isAnimating && d.content !== texInput.value) {
-        texInput.value = d.content; animState = null; renderEditor(); pdfFrame.src = `/api/pdf?t=${d.pdf_ts}#navpanes=0`;
+        texInput.value = d.content; animState = null; renderEditor(); reloadPdfFrame(d.pdf_ts || Date.now());
         addMsg("system", "📥 Reloaded external disk changes.");
       } else if (d.type === "status" && liveTurn) { if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; } liveTurn.st.textContent = d.message; }
       else if (d.type === "tick" && liveTurn) { if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; } liveTurn.st.textContent = `ACP working (${d.elapsed}s)...`; }
