@@ -77,50 +77,56 @@
   .presets { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 10px 6px; background: var(--ivory); border-bottom: 1px solid #ece8df; }
   .chip { padding: 4px 9px; border-radius: 999px; border: 1px solid #dbe2ec; background: #fff; color: #334155; font-size: 11px; font-weight: 500; cursor: pointer; }
   .chip:hover { border-color: var(--cobalt); color: var(--cobalt); background: var(--cobalt-soft); }
-  .msgs { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
-  .msg { padding: 9px 11px; border-radius: 10px; font-size: 12.5px; line-height: 1.55; }
+  .msgs { flex: 1; overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { padding: 7px 10px; border-radius: 9px; font-size: 11.5px; line-height: 1.5; }
   .msg.user { align-self: flex-end; max-width: 90%; background: var(--cobalt); color: #fff; border-bottom-right-radius: 3px; }
-  .msg.user .sel-tag { display:inline-block; font-size:10px; background:rgba(255,255,255,.18); padding:1px 6px; border-radius:4px; margin-bottom:4px; }
+  .msg.user .sel-tag { display:inline-block; font-size:9.5px; background:rgba(255,255,255,.18); padding:1px 5px; border-radius:4px; margin-bottom:3px; }
   .msg.assistant { background: #fff; border: 1px solid #e2e8f0; }
-  .msg.system { background: var(--cobalt-soft); border: 1px solid #bfdbfe; color: #1e40af; font-size: 11.8px; }
-  .think { display: flex; align-items: center; gap: 8px; color: var(--cobalt); font-weight: 600; font-size: 12px; margin-bottom: 6px; }
-  .spin { width: 13px; height: 13px; border: 2px solid rgba(29,78,216,.22); border-top-color: var(--cobalt); border-radius: 50%; animation: spin .75s linear infinite; flex-shrink: 0; }
+  .msg.system { background: var(--cobalt-soft); border: 1px solid #bfdbfe; color: #1e40af; font-size: 11px; }
+  .think { display: flex; align-items: center; gap: 7px; color: var(--cobalt); font-weight: 600; font-size: 11px; margin-bottom: 5px; }
+  .spin { width: 12px; height: 12px; border: 2px solid rgba(29,78,216,.22); border-top-color: var(--cobalt); border-radius: 50%; animation: spin .75s linear infinite; flex-shrink: 0; }
   @keyframes spin { to{ transform: rotate(360deg); } }
-  .thought-det { margin-bottom: 7px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; overflow: hidden; }
-  .thought-det summary { cursor: pointer; padding: 5px 9px; font-size: 11px; font-weight: 600; color: #475569; list-style: none; display: flex; justify-content: space-between; }
-  .thought-body { padding: 6px 9px 8px; border-top: 1px solid #e2e8f0; font-size: 11.2px; color: #64748b; white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
-  .tools-wrap { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
-  .tool-det { border: 1px solid #dbe2ec; border-radius: 8px; background: #fafbfc; overflow: hidden; }
-  .tool-det summary { cursor: pointer; padding: 5px 8px; font-size: 11.2px; display: flex; align-items: center; justify-content: space-between; gap: 6px; list-style: none; background: #f1f5f9; }
-  .tool-l { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
-  .tool-name { font-family: var(--mono); font-size: 10.5px; font-weight: 700; color: var(--cobalt); background: var(--cobalt-soft); padding: 1px 5px; border-radius: 4px; flex-shrink: 0; }
+  .thought-det { margin-bottom: 6px; border: 1px solid #e2e8f0; border-radius: 7px; background: #f8fafc; overflow: hidden; }
+  .thought-det summary { cursor: pointer; padding: 4px 8px; font-size: 10.5px; font-weight: 600; color: #475569; list-style: none; display: flex; justify-content: space-between; }
+  .thought-body { padding: 5px 8px 7px; border-top: 1px solid #e2e8f0; font-size: 10.5px; color: #64748b; white-space: pre-wrap; max-height: 150px; overflow-y: auto; }
+  .tools-wrap { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+  .tool-det { border: 1px solid #dbe2ec; border-radius: 7px; background: #fafbfc; overflow: hidden; }
+  .tool-det summary { cursor: pointer; padding: 4px 7px; font-size: 10.5px; display: flex; align-items: center; justify-content: space-between; gap: 5px; list-style: none; background: #f1f5f9; }
+  .tool-l { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+  .tool-name { font-family: var(--mono); font-size: 9.8px; font-weight: 700; color: var(--cobalt); background: var(--cobalt-soft); padding: 0.5px 4px; border-radius: 4px; flex-shrink: 0; }
   .tool-title { color: #334155; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tool-st { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; flex-shrink: 0; }
+  .tool-st { font-size: 9.5px; font-weight: 700; padding: 0.5px 5px; border-radius: 999px; flex-shrink: 0; }
   .tool-st.run { background: #dbeafe; color: #1d4ed8; } .tool-st.ok { background: #dcfce7; color: #15803d; } .tool-st.err { background: #fee2e2; color: #b91c1c; }
-  .tool-body { padding: 6px 8px; border-top: 1px solid #e2e8f0; font-family: var(--mono); font-size: 10.5px; max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
-  .tool-sec { font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; margin: 3px 0 2px; }
-  .diffs-wrap { margin-top: 8px; border: 1px solid #e4e4e7; border-radius: 9px; background: #fafafa; overflow: hidden; }
-  .diffs-bar { display: flex; align-items: center; justify-content: space-between; padding: 5px 9px; background: #f4f4f5; border-bottom: 1px solid #e4e4e7; font-size: 11px; color: #52525b; font-weight: 600; }
-  .diff-card { border-bottom: 1px solid #ececee; background: #fff; }
+  .tool-body { padding: 5px 7px; border-top: 1px solid #e2e8f0; font-family: var(--mono); font-size: 10px; max-height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  .tool-sec { font-size: 9.5px; font-weight: 700; color: #64748b; text-transform: uppercase; margin: 2px 0 1px; }
+  .diffs-wrap { margin-top: 6px; border: 1px solid #e4e4e7; border-radius: 7px; background: #fafafa; overflow: hidden; }
+  .diffs-bar { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3.5px 8px; min-height: 24px; background: #f4f4f5; font-size: 10px; color: #52525b; font-weight: 600; user-select: none; }
+  .diffs-bar::-webkit-details-marker { display: none; }
+  .diffs-bar:hover { background: #ececef; }
+  details.diffs-wrap[open] > .diffs-bar { border-bottom: 1px solid #e4e4e7; }
+  .diffs-bar-l { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+  .d-gchev { font-size: 8px; color: #a1a1aa; transition: transform .15s ease; display: inline-block; flex-shrink: 0; }
+  details.diffs-wrap[open] > .diffs-bar .d-gchev { transform: rotate(90deg); color: #52525b; }
+  .diff-card { border-bottom: 1px solid #f0f0f2; background: #fff; }
   .diff-card:last-child { border-bottom: none; }
-  .diff-card summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; padding: 6px 9px; min-height: 32px; user-select: none; }
+  .diff-card summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 5px; padding: 3px 7px; min-height: 24px; user-select: none; }
   .diff-card summary::-webkit-details-marker { display: none; }
   .diff-card summary:hover { background: #fafafa; }
-  .d-chev { font-size: 9px; color: #a1a1aa; transition: transform .16s ease; flex-shrink: 0; }
+  .d-chev { font-size: 8px; color: #a1a1aa; transition: transform .15s ease; flex-shrink: 0; }
   .diff-card[open] .d-chev { transform: rotate(90deg); color: #52525b; }
-  .d-ln { font-family: var(--mono); font-size: 10px; color: #71717a; background: #f4f4f5; padding: 1px 5px; border-radius: 4px; flex-shrink: 0; }
-  .d-rsn { flex: 1; min-width: 0; font-size: 11.5px; color: #27272a; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .d-stat { font-family: var(--mono); font-size: 10px; display: inline-flex; gap: 4px; flex-shrink: 0; }
+  .d-ln { font-family: var(--mono); font-size: 9px; color: #71717a; background: #f4f4f5; padding: 0.5px 4px; border-radius: 3px; flex-shrink: 0; }
+  .d-rsn { flex: 1; min-width: 0; font-size: 10.5px; line-height: 1.3; color: #27272a; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .d-stat { font-family: var(--mono); font-size: 9px; display: inline-flex; gap: 3px; flex-shrink: 0; }
   .d-stat .dm { color: #be123c; } .d-stat .dp { color: #15803d; }
-  .diff-b { padding: 7px 10px 8px; border-top: 1px solid #f4f4f5; background: #fcfcfd; font-family: var(--mono); font-size: 10.8px; line-height: 1.58; color: #52525b; max-height: 140px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
+  .diff-b { padding: 5px 8px 6px; border-top: 1px solid #f4f4f5; background: #fcfcfd; font-family: var(--mono); font-size: 9.8px; line-height: 1.48; color: #52525b; max-height: 115px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
   .diff-b .ctx { color: #a1a1aa; }
-  .diff-b del { background: rgba(225,29,72,.09); color: #9f1239; text-decoration: line-through; text-decoration-color: rgba(159,18,57,.45); padding: 0 3px; border-radius: 3px; }
-  .diff-b ins { background: rgba(16,185,129,.11); color: #065f46; text-decoration: none; padding: 0 3px; border-radius: 3px; }
-  .btn-one { padding: 2.5px 9px; border: 1px solid #18181b; border-radius: 6px; background: #18181b; color: #fff; font-size: 10.8px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+  .diff-b del { background: rgba(225,29,72,.09); color: #9f1239; text-decoration: line-through; text-decoration-color: rgba(159,18,57,.45); padding: 0 2px; border-radius: 2px; }
+  .diff-b ins { background: rgba(16,185,129,.11); color: #065f46; text-decoration: none; padding: 0 2px; border-radius: 2px; }
+  .btn-one { padding: 1.5px 6px; border: 1px solid #18181b; border-radius: 4px; background: #18181b; color: #fff; font-size: 9.5px; font-weight: 600; cursor: pointer; flex-shrink: 0; line-height: 1.35; }
   .btn-one.done { background: transparent; color: #71717a; border-color: #e4e4e7; font-weight: 500; }
-  .btn-all { padding: 3px 10px; border: 1px solid #18181b; border-radius: 6px; background: #18181b; color: #fff; font-size: 11px; font-weight: 600; cursor: pointer; }
+  .btn-all { padding: 1.5px 7px; border: 1px solid #18181b; border-radius: 4px; background: #18181b; color: #fff; font-size: 9.5px; font-weight: 600; cursor: pointer; line-height: 1.35; flex-shrink: 0; }
   .btn-all.done { background: transparent; color: #71717a; border-color: #e4e4e7; font-weight: 500; }
-  .meta-line { font-size: 10.5px; color: #a1a1aa; margin-top: 5px; }
+  .meta-line { font-size: 9.8px; color: #a1a1aa; margin-top: 4px; }
   .input-box { padding: 10px; background: #fff; border-top: 1px solid var(--border); }
   .in-row { display: flex; gap: 7px; align-items: flex-end; }
   #agy-prompt { flex: 1; min-height: 54px; max-height: 125px; resize: vertical; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 9px; font-size: 12.5px; font-family: inherit; background: var(--ivory); outline: none; }
@@ -469,20 +475,22 @@
     };
     const allApplied = edits.length > 0 && edits.every((e) => e.applied);
     if (edits.length) {
-      html += `<div class="diffs-wrap">`;
-      if (edits.length > 1) html += `<div class="diffs-bar"><span>${edits.length} edits</span><button class="btn-all${allApplied ? " done" : ""}">${allApplied ? "✓ Applied" : "Apply all"}</button></div>`;
-      edits.forEach((e, idx) => { const d = inlineDiff(e.target, e.replacement); const openA = (!e.applied && edits.length === 1) ? " open" : ""; html += `<details class="diff-card"${openA}><summary><span class="d-chev">▸</span>${e.line > 0 ? `<span class="d-ln">L${e.line}</span>` : ""}<span class="d-rsn">${escHtml(e.reason || `Edit #${idx + 1}`)}</span><span class="d-stat">${d.rmN ? `<span class="dm">-${d.rmN}</span>` : ""}${d.addN ? `<span class="dp">+${d.addN}</span>` : ""}</span><button type="button" class="btn-one${e.applied ? " done" : ""}" data-i="${idx}">${e.applied ? "✓ Applied" : "Apply"}</button></summary><div class="diff-b">${d.html}</div></details>`; });
-      html += `</div>`;
+      const parsed = edits.map((e) => inlineDiff(e.target, e.replacement));
+      const totRm = parsed.reduce((s, d) => s + d.rmN, 0), totAdd = parsed.reduce((s, d) => s + d.addN, 0);
+      if (edits.length > 1) html += `<details class="diffs-wrap"${allApplied ? "" : " open"}><summary class="diffs-bar"><span class="diffs-bar-l"><span class="d-gchev">▸</span><span>${edits.length} edits</span><span class="d-stat">${totRm ? `<span class="dm">-${totRm}</span>` : ""}${totAdd ? `<span class="dp">+${totAdd}</span>` : ""}</span></span><button type="button" class="btn-all${allApplied ? " done" : ""}">${allApplied ? "✓ Applied" : "Apply all"}</button></summary>`;
+      else html += `<div class="diffs-wrap">`;
+      edits.forEach((e, idx) => { const d = parsed[idx]; const openA = (!e.applied && edits.length === 1) ? " open" : ""; html += `<details class="diff-card"${openA}><summary><span class="d-chev">▸</span>${e.line > 0 ? `<span class="d-ln">L${e.line}</span>` : ""}<span class="d-rsn" title="${escHtml(e.reason || "")}">${escHtml(e.reason || `Edit #${idx + 1}`)}</span><span class="d-stat">${d.rmN ? `<span class="dm">-${d.rmN}</span>` : ""}${d.addN ? `<span class="dp">+${d.addN}</span>` : ""}</span><button type="button" class="btn-one${e.applied ? " done" : ""}" data-i="${idx}">${e.applied ? "✓ Applied" : "Apply"}</button></summary><div class="diff-b">${d.html}</div></details>`; });
+      html += edits.length > 1 ? `</details>` : `</div>`;
     }
     box.innerHTML = html;
     const refreshBtns = () => {
-      box.querySelectorAll("[data-i]").forEach((b) => { const i = parseInt(b.getAttribute("data-i"), 10); if (edits[i] && edits[i].applied) { b.classList.add("done"); b.textContent = "✓ Applied"; const det = b.closest("details"); if (det) det.open = false; } });
-      const ab = box.querySelector(".btn-all"); if (ab && edits.every((e) => e.applied)) { ab.classList.add("done"); ab.textContent = "✓ Applied"; }
+      box.querySelectorAll("[data-i]").forEach((b) => { const i = parseInt(b.getAttribute("data-i"), 10); if (edits[i] && edits[i].applied) { b.classList.add("done"); b.textContent = "✓ Applied"; const det = b.closest("details.diff-card"); if (det) det.open = false; } });
+      const ab = box.querySelector(".btn-all"); if (ab && edits.every((e) => e.applied)) { ab.classList.add("done"); ab.textContent = "✓ Applied"; const grp = box.querySelector("details.diffs-wrap"); if (grp) grp.open = false; }
     };
     const singleBtns = Array.from(box.querySelectorAll("[data-i]"));
     singleBtns.forEach((b) => b.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); const i = parseInt(b.getAttribute("data-i"), 10); if (edits[i].applied) { locateEditInStudio(edits[i]); return; } b.disabled = true; b.textContent = "Applying…"; await applyEditsAnimated([edits[i]], m.id); b.disabled = false; refreshBtns(); }));
     const allBtn = box.querySelector(".btn-all");
-    if (allBtn) allBtn.addEventListener("click", async () => { const pend = edits.filter((e) => !e.applied); if (!pend.length) { locateEditInStudio(edits[0]); return; } allBtn.disabled = true; allBtn.textContent = "Applying…"; await applyEditsAnimated(pend, m.id); allBtn.disabled = false; refreshBtns(); });
+    if (allBtn) allBtn.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); const pend = edits.filter((e) => !e.applied); if (!pend.length) { const grp = box.querySelector("details.diffs-wrap"); if (grp) grp.open = !grp.open; return; } allBtn.disabled = true; allBtn.textContent = "Applying…"; await applyEditsAnimated(pend, m.id); allBtn.disabled = false; refreshBtns(); });
     if (allowAuto && chkAutoApply.checked && edits.length > 0 && !allApplied) setTimeout(() => { if (allBtn && !allBtn.disabled) allBtn.click(); else if (singleBtns[0] && !singleBtns[0].disabled) singleBtns[0].click(); }, 220);
     msgsBox.scrollTop = msgsBox.scrollHeight;
   }

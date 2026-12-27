@@ -97,58 +97,64 @@ body.acp-hide-tex [aria-label="Go to code location in PDF"], body.acp-hide-tex [
 .acp-presets { display:flex; flex-wrap:wrap; gap:5px; padding:7px 12px 6px; background:#fcfbf8; border-bottom:1px solid #ece8df; }
 .acp-chip { padding:4px 9px; border-radius:999px; border:1px solid #dbe2ec; background:#fff; color:#334155; font-size:11px; font-weight:500; cursor:pointer; transition:all .15s; }
 .acp-chip:hover { border-color:#1d4ed8; color:#1d4ed8; background:#eff4ff; transform:translateY(-1px); }
-.acp-msgs { flex:1; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:10px; }
-.acp-msg { padding:10px 12px; border-radius:10px; font-size:12.5px; line-height:1.55; animation:acpIn .2s ease; }
+.acp-msgs { flex:1; overflow-y:auto; padding:8px 10px; display:flex; flex-direction:column; gap:8px; }
+.acp-msg { padding:7px 10px; border-radius:9px; font-size:11.5px; line-height:1.5; animation:acpIn .2s ease; }
 @keyframes acpIn { from{opacity:0;transform:translateY(5px)} to{opacity:1;transform:translateY(0)} }
 .acp-msg.user { align-self:flex-end; max-width:90%; background:#1d4ed8; color:#fff; border-bottom-right-radius:3px; }
-.acp-msg.user .acp-stag { display:inline-block; font-size:10px; background:rgba(255,255,255,.18); padding:1px 6px; border-radius:4px; margin-bottom:4px; }
-.acp-msg.assistant { align-self:stretch; background:#fff; border:1px solid #e2e8f0; color:#1e293b; box-shadow:0 2px 6px rgba(15,23,42,.04); }
-.acp-msg.system { align-self:stretch; background:#eff4ff; border:1px solid #bfdbfe; color:#1e40af; font-size:11.8px; }
-.acp-think { display:flex; align-items:center; gap:8px; color:#1d4ed8; font-weight:600; font-size:12px; margin-bottom:6px; }
-.acp-spin { width:13px; height:13px; border:2px solid rgba(29,78,216,.2); border-top-color:#1d4ed8; border-radius:50%; animation:acpSpin .75s linear infinite; flex-shrink:0; }
+.acp-msg.user .acp-stag { display:inline-block; font-size:9.5px; background:rgba(255,255,255,.18); padding:1px 5px; border-radius:4px; margin-bottom:3px; }
+.acp-msg.assistant { align-self:stretch; background:#fff; border:1px solid #e2e8f0; color:#1e293b; box-shadow:0 1px 4px rgba(15,23,42,.04); }
+.acp-msg.system { align-self:stretch; background:#eff4ff; border:1px solid #bfdbfe; color:#1e40af; font-size:11px; }
+.acp-think { display:flex; align-items:center; gap:7px; color:#1d4ed8; font-weight:600; font-size:11px; margin-bottom:5px; }
+.acp-spin { width:12px; height:12px; border:2px solid rgba(29,78,216,.2); border-top-color:#1d4ed8; border-radius:50%; animation:acpSpin .75s linear infinite; flex-shrink:0; }
 @keyframes acpSpin { to{transform:rotate(360deg)} }
-.acp-tdet { margin-bottom:7px; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; overflow:hidden; }
-.acp-tdet summary { cursor:pointer; padding:5px 9px; font-size:11px; font-weight:600; color:#475569; list-style:none; display:flex; justify-content:space-between; user-select:none; }
+.acp-tdet { margin-bottom:6px; border:1px solid #e2e8f0; border-radius:7px; background:#f8fafc; overflow:hidden; }
+.acp-tdet summary { cursor:pointer; padding:4px 8px; font-size:10.5px; font-weight:600; color:#475569; list-style:none; display:flex; justify-content:space-between; user-select:none; }
 .acp-tdet summary::-webkit-details-marker { display:none; }
-.acp-tbody { padding:6px 9px 8px; border-top:1px solid #e2e8f0; font-size:11.2px; color:#64748b; white-space:pre-wrap; word-break:break-word; max-height:160px; overflow-y:auto; line-height:1.48; }
-.acp-tools { display:flex; flex-direction:column; gap:5px; margin-bottom:8px; }
-.acp-tool { border:1px solid #dbe2ec; border-radius:8px; background:#fafbfc; overflow:hidden; }
-.acp-tool summary { cursor:pointer; padding:5px 8px; font-size:11.2px; display:flex; align-items:center; justify-content:space-between; gap:6px; list-style:none; user-select:none; background:#f1f5f9; }
+.acp-tbody { padding:5px 8px 7px; border-top:1px solid #e2e8f0; font-size:10.5px; color:#64748b; white-space:pre-wrap; word-break:break-word; max-height:150px; overflow-y:auto; line-height:1.45; }
+.acp-tools { display:flex; flex-direction:column; gap:4px; margin-bottom:6px; }
+.acp-tool { border:1px solid #dbe2ec; border-radius:7px; background:#fafbfc; overflow:hidden; }
+.acp-tool summary { cursor:pointer; padding:4px 7px; font-size:10.5px; display:flex; align-items:center; justify-content:space-between; gap:5px; list-style:none; user-select:none; background:#f1f5f9; }
 .acp-tool summary::-webkit-details-marker { display:none; }
-.acp-tl { display:flex; align-items:center; gap:5px; min-width:0; overflow:hidden; }
-.acp-tn { font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10.5px; font-weight:700; color:#1d4ed8; background:#eff4ff; padding:1px 5px; border-radius:4px; flex-shrink:0; }
+.acp-tl { display:flex; align-items:center; gap:4px; min-width:0; overflow:hidden; }
+.acp-tn { font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:9.8px; font-weight:700; color:#1d4ed8; background:#eff4ff; padding:0.5px 4px; border-radius:4px; flex-shrink:0; }
 .acp-tt { color:#334155; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.acp-ts { font-size:10px; font-weight:700; padding:1px 6px; border-radius:999px; flex-shrink:0; }
+.acp-ts { font-size:9.5px; font-weight:700; padding:0.5px 5px; border-radius:999px; flex-shrink:0; }
 .acp-ts.run { background:#dbeafe; color:#1d4ed8; } .acp-ts.ok { background:#dcfce7; color:#15803d; } .acp-ts.err { background:#fee2e2; color:#b91c1c; }
-.acp-tb { padding:6px 8px; border-top:1px solid #e2e8f0; font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10.5px; line-height:1.42; color:#334155; max-height:180px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
-.acp-tsec { font-size:10px; font-weight:700; color:#64748b; text-transform:uppercase; margin:3px 0 2px; }
-.acp-diffs { margin-top:8px; border:1px solid #e4e4e7; border-radius:9px; background:#fafafa; overflow:hidden; }
-.acp-diffs-bar { display:flex; align-items:center; justify-content:space-between; padding:5px 9px; background:#f4f4f5; border-bottom:1px solid #e4e4e7; font-size:11px; color:#52525b; font-weight:600; }
-.acp-diff { border-bottom:1px solid #ececee; background:#fff; }
+.acp-tb { padding:5px 7px; border-top:1px solid #e2e8f0; font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10px; line-height:1.4; color:#334155; max-height:160px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+.acp-tsec { font-size:9.5px; font-weight:700; color:#64748b; text-transform:uppercase; margin:2px 0 1px; }
+.acp-diffs { margin-top:6px; border:1px solid #e4e4e7; border-radius:7px; background:#fafafa; overflow:hidden; }
+.acp-diffs-bar { list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:3.5px 8px; min-height:24px; background:#f4f4f5; font-size:10px; color:#52525b; font-weight:600; user-select:none; transition:background .12s; }
+.acp-diffs-bar::-webkit-details-marker { display:none; }
+.acp-diffs-bar:hover { background:#ececef; }
+details.acp-diffs[open] > .acp-diffs-bar { border-bottom:1px solid #e4e4e7; }
+.acp-diffs-bar-l { display:inline-flex; align-items:center; gap:5px; min-width:0; }
+.acp-d-gchev { font-size:8px; color:#a1a1aa; transition:transform .15s ease; display:inline-block; flex-shrink:0; }
+details.acp-diffs[open] > .acp-diffs-bar .acp-d-gchev { transform:rotate(90deg); color:#52525b; }
+.acp-diff { border-bottom:1px solid #f0f0f2; background:#fff; }
 .acp-diff:last-child { border-bottom:none; }
-.acp-diff summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:6px; padding:6px 9px; min-height:32px; user-select:none; }
+.acp-diff summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:5px; padding:3px 7px; min-height:24px; user-select:none; }
 .acp-diff summary::-webkit-details-marker { display:none; }
 .acp-diff summary:hover { background:#fafafa; }
-.acp-d-chev { font-size:9px; color:#a1a1aa; transition:transform .16s ease; flex-shrink:0; }
+.acp-d-chev { font-size:8px; color:#a1a1aa; transition:transform .15s ease; flex-shrink:0; }
 .acp-diff[open] .acp-d-chev { transform:rotate(90deg); color:#52525b; }
-.acp-d-ln { font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10px; color:#71717a; background:#f4f4f5; padding:1px 5px; border-radius:4px; flex-shrink:0; }
-.acp-d-rsn { flex:1; min-width:0; font-size:11.5px; color:#27272a; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.acp-d-stat { font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10px; display:inline-flex; gap:4px; flex-shrink:0; }
+.acp-d-ln { font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:9px; color:#71717a; background:#f4f4f5; padding:0.5px 4px; border-radius:3px; flex-shrink:0; }
+.acp-d-rsn { flex:1; min-width:0; font-size:10.5px; line-height:1.3; color:#27272a; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.acp-d-stat { font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:9px; display:inline-flex; gap:3px; flex-shrink:0; }
 .acp-d-stat .dm { color:#be123c; } .acp-d-stat .dp { color:#15803d; }
-.acp-db { padding:7px 10px 8px; border-top:1px solid #f4f4f5; background:#fcfcfd; font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:10.8px; line-height:1.58; color:#52525b; max-height:140px; overflow-y:auto; white-space:pre-wrap; word-break:break-word; }
+.acp-db { padding:5px 8px 6px; border-top:1px solid #f4f4f5; background:#fcfcfd; font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace; font-size:9.8px; line-height:1.48; color:#52525b; max-height:115px; overflow-y:auto; white-space:pre-wrap; word-break:break-word; }
 .acp-db .ctx { color:#a1a1aa; }
-.acp-db del { background:rgba(225,29,72,.09); color:#9f1239; text-decoration:line-through; text-decoration-color:rgba(159,18,57,.45); padding:0 3px; border-radius:3px; }
-.acp-db ins { background:rgba(16,185,129,.11); color:#065f46; text-decoration:none; padding:0 3px; border-radius:3px; }
-.acp-bone { padding:2.5px 9px; border:1px solid #18181b; border-radius:6px; background:#18181b; color:#fff; font-size:10.8px; font-weight:600; cursor:pointer; flex-shrink:0; transition:all .14s; }
+.acp-db del { background:rgba(225,29,72,.09); color:#9f1239; text-decoration:line-through; text-decoration-color:rgba(159,18,57,.45); padding:0 2px; border-radius:2px; }
+.acp-db ins { background:rgba(16,185,129,.11); color:#065f46; text-decoration:none; padding:0 2px; border-radius:2px; }
+.acp-bone { padding:1.5px 6px; border:1px solid #18181b; border-radius:4px; background:#18181b; color:#fff; font-size:9.5px; font-weight:600; cursor:pointer; flex-shrink:0; transition:all .14s; line-height:1.35; }
 .acp-bone:hover { background:#27272a; }
 .acp-bone.done { background:transparent; color:#71717a; border-color:#e4e4e7; font-weight:500; }
 .acp-bone.done:hover { color:#18181b; border-color:#a1a1aa; background:#f4f4f5; }
 .acp-bone:disabled { opacity:.5; cursor:wait; }
-.acp-ball { padding:3px 10px; border:1px solid #18181b; border-radius:6px; background:#18181b; color:#fff; font-size:11px; font-weight:600; cursor:pointer; transition:all .14s; }
+.acp-ball { padding:1.5px 7px; border:1px solid #18181b; border-radius:4px; background:#18181b; color:#fff; font-size:9.5px; font-weight:600; cursor:pointer; transition:all .14s; line-height:1.35; flex-shrink:0; }
 .acp-ball:hover { background:#27272a; }
 .acp-ball.done { background:transparent; color:#71717a; border-color:#e4e4e7; font-weight:500; }
 .acp-ball:disabled { opacity:.5; cursor:wait; }
-.acp-meta { font-size:10.5px; color:#a1a1aa; margin-top:5px; }
+.acp-meta { font-size:9.8px; color:#a1a1aa; margin-top:4px; }
 .acp-in { padding:10px 12px 12px; background:#fff; border-top:1px solid #e2ddd3; }
 .acp-irow { display:flex; gap:8px; align-items:flex-end; }
 #acp-prompt { flex:1; min-height:52px; max-height:130px; resize:vertical; padding:8px 10px; border:1px solid #cbd5e1; border-radius:9px; font-size:12.5px; font-family:inherit; background:#fcfbf8; color:#0f172a; outline:none; }
@@ -610,12 +616,15 @@ body.acp-hide-tex [aria-label="Go to code location in PDF"], body.acp-hide-tex [
 
     const allApplied = edits.length > 0 && edits.every((e) => e.applied);
     if (edits.length) {
-      html += `<div class="acp-diffs">`;
+      const parsed = edits.map((e) => buildInlineDiffHtml(e.target, e.replacement));
+      const totRm = parsed.reduce((s, d) => s + d.rmN, 0), totAdd = parsed.reduce((s, d) => s + d.addN, 0);
       if (edits.length > 1) {
-        html += `<div class="acp-diffs-bar"><span>${edits.length} edits</span><button class="acp-ball${allApplied ? " done" : ""}">${allApplied ? "✓ Applied" : "Apply all"}</button></div>`;
+        html += `<details class="acp-diffs"${allApplied ? "" : " open"}><summary class="acp-diffs-bar"><span class="acp-diffs-bar-l"><span class="acp-d-gchev">▸</span><span>${edits.length} edits</span><span class="acp-d-stat">${totRm ? `<span class="dm">-${totRm}</span>` : ""}${totAdd ? `<span class="dp">+${totAdd}</span>` : ""}</span></span><button type="button" class="acp-ball${allApplied ? " done" : ""}">${allApplied ? "✓ Applied" : "Apply all"}</button></summary>`;
+      } else {
+        html += `<div class="acp-diffs">`;
       }
       edits.forEach((e, idx) => {
-        const d = buildInlineDiffHtml(e.target, e.replacement);
+        const d = parsed[idx];
         const openAttr = (!e.applied && edits.length === 1) ? " open" : "";
         html += `
           <details class="acp-diff"${openAttr}>
@@ -629,17 +638,17 @@ body.acp-hide-tex [aria-label="Go to code location in PDF"], body.acp-hide-tex [
             <div class="acp-db">${d.html}</div>
           </details>`;
       });
-      html += `</div>`;
+      html += edits.length > 1 ? `</details>` : `</div>`;
     }
     container.innerHTML = html;
 
     const refreshButtons = () => {
       container.querySelectorAll("[data-single]").forEach((b) => {
         const i = parseInt(b.getAttribute("data-single"), 10);
-        if (edits[i] && edits[i].applied) { b.classList.add("done"); b.textContent = "✓ Applied"; const det = b.closest("details"); if (det) det.open = false; }
+        if (edits[i] && edits[i].applied) { b.classList.add("done"); b.textContent = "✓ Applied"; const det = b.closest("details.acp-diff"); if (det) det.open = false; }
       });
       const ab = container.querySelector(".acp-ball");
-      if (ab && edits.every((e) => e.applied)) { ab.classList.add("done"); ab.textContent = "✓ Applied"; }
+      if (ab && edits.every((e) => e.applied)) { ab.classList.add("done"); ab.textContent = "✓ Applied"; const grp = container.querySelector("details.acp-diffs"); if (grp) grp.open = false; }
     };
 
     const singleBtns = Array.from(container.querySelectorAll("[data-single]"));
@@ -657,9 +666,10 @@ body.acp-hide-tex [aria-label="Go to code location in PDF"], body.acp-hide-tex [
 
     const allBtn = container.querySelector(".acp-ball");
     if (allBtn) {
-      allBtn.addEventListener("click", async () => {
+      allBtn.addEventListener("click", async (ev) => {
+        ev.preventDefault(); ev.stopPropagation();
         const pending = edits.filter((e) => !e.applied);
-        if (!pending.length) { locateEditInEditor(edits[0]); return; }
+        if (!pending.length) { const grp = container.querySelector("details.acp-diffs"); if (grp) grp.open = !grp.open; return; }
         allBtn.disabled = true; allBtn.textContent = "Applying…";
         await applyEditsWithAnimation(pending, m.id, true, autoSyncChk.checked);
         allBtn.disabled = false;
