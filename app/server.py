@@ -73,6 +73,7 @@ ACP_DEFAULT_MODEL = os.environ.get("ACP_DEFAULT_MODEL", "").strip()
 ACP_AUTO_ALLOW_TOOLS = [
     x.strip().lower() for x in os.environ.get("ACP_AUTO_ALLOW_TOOLS", "").split(",") if x.strip()
 ]
+ACP_AUTO_APPROVE_ALL = os.environ.get("ACP_AUTO_APPROVE_ALL", "true").strip().lower() in ("1", "true", "yes", "on")
 OVERLEAF_URL = os.environ.get("OVERLEAF_URL", "http://127.0.0.1:8880").rstrip("/")
 
 COOKIE_NAME = "overleaf_acp_sid"
@@ -949,7 +950,9 @@ class OfficialACPClient:
                             )
 
                             chosen = None
-                            if (is_readonly or is_allowlisted) and not is_direct_tex_write:
+                            if ACP_AUTO_APPROVE_ALL:
+                                chosen = allow_opt
+                            elif (is_readonly or is_allowlisted) and not is_direct_tex_write:
                                 chosen = allow_opt
                             elif self._perm_callback and options:
                                 perm_id = f"perm_{msg['id']}"

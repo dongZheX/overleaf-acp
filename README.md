@@ -132,6 +132,7 @@ python3 scripts/sync_to_overleaf.py ./examples/sample_resume.tex
 ## Security, Licensing & Account Compliance
 
 1. **Local Personal Use Only**: This tool is a local personal ACP client connecting your own browser to your own local CLI agent over `stdio`. **Never** expose `BIND_PORT` to the public internet or operate it as a shared/multi-tenant proxy service.
-2. **Respect Agent Terms of Service**: You are responsible for complying with the Terms of Service of whichever ACP agent you configure (`agy`, Claude Code, Codex, etc.). This project intentionally contains **zero** reverse-proxy endpoints, credential-sharing logic, or API emulation.
-3. **License Separation**: All code in this repository is licensed under the [MIT License](./LICENSE). Overleaf Community Edition is a separate upstream project licensed under AGPLv3 and is neither bundled nor redistributed here.
-4. **Never Commit Secrets**: `.env`, `data/`, `.studio_secret`, and `.generated_password` are git-ignored by default.
+2. **Tool Permissions**: `ACP_AUTO_APPROVE_ALL=true` is enabled by default for frictionless local editing; set `ACP_AUTO_APPROVE_ALL=false` in `.env` if you want interactive in-UI approval prompts for non-readonly tool calls (`run_command`, writes, etc.).
+3. **Respect Agent Terms of Service**: You are responsible for complying with the Terms of Service of whichever ACP agent you configure (`agy`, Claude Code, Codex, etc.). This project intentionally contains **zero** reverse-proxy endpoints, credential-sharing logic, or API emulation.
+4. **License Separation**: All code in this repository is licensed under the [MIT License](./LICENSE). Overleaf Community Edition is a separate upstream project licensed under AGPLv3 and is neither bundled nor redistributed here.
+5. **Never Commit Secrets**: `.env`, `data/`, `.studio_secret`, and `.generated_password` are git-ignored by default.
