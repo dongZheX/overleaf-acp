@@ -641,6 +641,14 @@ async def safe_ws_send(ws: web.WebSocketResponse, payload: dict) -> bool:
         return False
 
 
+async def broadcast_ws(payload: dict, fallback_ws: web.WebSocketResponse | None = None):
+    targets = list(ACTIVE_WS)
+    if fallback_ws is not None and fallback_ws not in targets:
+        targets.append(fallback_ws)
+    for cws in targets:
+        await safe_ws_send(cws, payload)
+
+
 # ==================== JSON / Diff / Tool Helpers ====================
 def extract_json_object(raw_text: str):
     text = (raw_text or "").strip()
@@ -1070,9 +1078,11 @@ class OfficialACPClient:
                         timeout=300,
                     )
                     return {"raw_reply": "".join(chunks), "thought": "".join(thoughts), "tools": tools_order, "acp_res": res}
-                except RuntimeError as exc:
-                    if attempt == 0 and "ACP stdio closed" in str(exc):
-                        await self.close()
+                except Exception as exc:
+                    msg_l = str(exc).lower()
+                    is_broken = any(k in msg_l for k in ("closed", "stdin unavailable", "broken pipe", "reset"))
+                    await self.close()
+                    if attempt == 0 and is_broken:
                         continue
                     raise
                 finally:
@@ -1081,17 +1091,28 @@ class OfficialACPClient:
                     hb_task.cancel()
 
     async def close(self):
+        for fut in list(self._perm_futures.values()):
+            if not fut.done():
+                fut.set_result(None)
+        self._perm_futures.clear()
+        for fut in list(self._pending.values()):
+            if not fut.done():
+                fut.set_exception(RuntimeError("ACP stdio closed"))
+        self._pending.clear()
         for t in (self._reader_task, self._stderr_task):
             if t:
                 t.cancel()
         self._reader_task = None
         self._stderr_task = None
         if self.proc and self.proc.returncode is None:
-            self.proc.terminate()
             try:
+                self.proc.terminate()
                 await asyncio.wait_for(self.proc.wait(), timeout=3)
             except Exception:
-                self.proc.kill()
+                try:
+                    self.proc.kill()
+                except Exception:
+                    pass
         self.proc = None
         self.session_id = None
 
@@ -1344,30 +1365,47 @@ def build_history_payload():
     }
 
 
-async def handle_ws(request: web.Request):
-    await require_auth(request)
-    ws = web.WebSocketResponse(max_msg_size=8 * 1024 * 1024, heartbeat=60)
-    await ws.prepare(request)
-    ACTIVE_WS.add(ws)
-
+async def _warmup_acp_background():
     try:
         if not acp_client._is_alive():
             async with acp_client.lock:
                 await acp_client.ensure_started()
-        await safe_ws_send(
-            ws,
+        await broadcast_ws(
             {
                 "type": "ready",
                 "protocol": f"ACP v1 ({' '.join(ACP_COMMAND)})",
                 "availableModels": acp_client.available_models,
                 "currentModelId": acp_client.current_model,
                 "proxy": proxy_store.public_state(),
+                "busy": acp_client.lock.locked(),
                 **build_history_payload(),
-            },
+            }
         )
     except Exception as exc:
-        await safe_ws_send(ws, {"type": "proxy_state", "proxy": proxy_store.public_state()})
-        await safe_ws_send(ws, {"type": "error", "message": f"Failed to start ACP agent: {exc}"})
+        await broadcast_ws({"type": "proxy_state", "proxy": proxy_store.public_state()})
+        await broadcast_ws({"type": "error", "message": f"Failed to start ACP agent: {exc}"})
+
+
+async def handle_ws(request: web.Request):
+    await require_auth(request)
+    ws = web.WebSocketResponse(max_msg_size=8 * 1024 * 1024, heartbeat=60)
+    await ws.prepare(request)
+    ACTIVE_WS.add(ws)
+
+    await safe_ws_send(
+        ws,
+        {
+            "type": "ready",
+            "protocol": f"ACP v1 ({' '.join(ACP_COMMAND)})",
+            "availableModels": acp_client.available_models,
+            "currentModelId": acp_client.current_model,
+            "proxy": proxy_store.public_state(),
+            "busy": acp_client.lock.locked(),
+            **build_history_payload(),
+        },
+    )
+    if not acp_client._is_alive() and not acp_client.lock.locked():
+        asyncio.create_task(_warmup_acp_background())
 
     try:
         async for msg in ws:
@@ -1386,8 +1424,9 @@ async def handle_ws(request: web.Request):
             if action == "new_session":
                 try:
                     async with acp_client.lock:
+                        await acp_client.ensure_started()
                         info = await acp_client.new_session()
-                    await safe_ws_send(ws, {"type": "session_reset", **info, **build_history_payload()})
+                    await broadcast_ws({"type": "session_reset", **info, **build_history_payload()}, ws)
                 except Exception as exc:
                     await safe_ws_send(ws, {"type": "error", "message": f"Failed to reset session: {exc}"})
 
@@ -1395,19 +1434,22 @@ async def handle_ws(request: web.Request):
                 target_sid = (data.get("sessionId") or "").strip()
                 if not target_sid:
                     continue
-                async with acp_client.lock:
-                    await acp_client.ensure_started()
-                    if not await acp_client.try_load_session(target_sid):
-                        history_store.set_active(target_sid)
-                await safe_ws_send(
-                    ws,
-                    {
-                        "type": "session_switched",
-                        "availableModels": acp_client.available_models,
-                        "currentModelId": acp_client.current_model,
-                        **build_history_payload(),
-                    },
-                )
+                try:
+                    async with acp_client.lock:
+                        await acp_client.ensure_started()
+                        if not await acp_client.try_load_session(target_sid):
+                            history_store.set_active(target_sid)
+                    await broadcast_ws(
+                        {
+                            "type": "session_switched",
+                            "availableModels": acp_client.available_models,
+                            "currentModelId": acp_client.current_model,
+                            **build_history_payload(),
+                        },
+                        ws,
+                    )
+                except Exception as exc:
+                    await safe_ws_send(ws, {"type": "error", "message": f"Failed to switch session: {exc}"})
 
             elif action == "get_proxy":
                 await safe_ws_send(ws, {"type": "proxy_state", "proxy": proxy_store.public_state()})
@@ -1488,21 +1530,6 @@ async def handle_ws(request: web.Request):
                     await safe_ws_send(ws, {"type": "error", "message": "Prompt or document is empty"})
                     continue
 
-                async with acp_client.lock:
-                    await acp_client.ensure_started()
-                cur_sid = acp_client.session_id
-
-                history_store.append_message(
-                    cur_sid,
-                    {
-                        "id": f"u_{int(time.time()*1000)}_{secrets.token_hex(3)}",
-                        "role": "user",
-                        "text": instruction,
-                        "selection_label": sel_label,
-                        "ts": int(time.time()),
-                    },
-                )
-
                 sel_block = f"\n\n[User-selected LaTeX snippet (focus edits here)]:\n```latex\n{selection}\n```" if selection.strip() else ""
                 prompt_text = (
                     "You are a professional LaTeX editing Copilot connected to the user's local Overleaf/Studio editor via official ACP v1.\n"
@@ -1519,6 +1546,8 @@ async def handle_ws(request: web.Request):
                 )
 
                 async def _run_prompt_turn(
+                    _instruction=instruction,
+                    _sel_label=sel_label,
                     _prompt_text=prompt_text,
                     _model_id=model_id,
                     _doc=doc,
@@ -1526,19 +1555,33 @@ async def handle_ws(request: web.Request):
                     _sel_to=sel_to,
                 ):
                     t0 = time.time()
-                    await safe_ws_send(ws, {"type": "status", "message": "Sent to local ACP v1 agent..."})
+                    await broadcast_ws({"type": "status", "message": "Sent to local ACP v1 agent..."}, ws)
 
                     async def _on_event(kind, payload_obj):
-                        await safe_ws_send(ws, {"type": "stream", "kind": kind, **payload_obj})
+                        await broadcast_ws({"type": "stream", "kind": kind, **payload_obj}, ws)
 
                     async def _on_tick(elapsed):
-                        await safe_ws_send(ws, {"type": "tick", "elapsed": elapsed})
+                        await broadcast_ws({"type": "tick", "elapsed": elapsed}, ws)
 
                     async def _on_perm(perm_obj):
-                        await safe_ws_send(ws, {"type": "permission_request", **perm_obj})
+                        await broadcast_ws({"type": "permission_request", **perm_obj}, ws)
 
                     try:
+                        active_s = history_store.get_active_session()
+                        pre_sid = acp_client.session_id or (active_s["id"] if active_s else None)
+                        u_msg = {
+                            "id": f"u_{int(time.time()*1000)}_{secrets.token_hex(3)}",
+                            "role": "user",
+                            "text": _instruction,
+                            "selection_label": _sel_label,
+                            "ts": int(time.time()),
+                        }
+                        if pre_sid:
+                            history_store.append_message(pre_sid, u_msg)
+
                         turn = await acp_client.prompt_edit(_prompt_text, _model_id, _on_event, _on_tick, _on_perm)
+                        if not pre_sid and acp_client.session_id:
+                            history_store.append_message(acp_client.session_id, u_msg)
                         elapsed = round(time.time() - t0, 1)
                         raw_reply = turn["raw_reply"]
                         thought = turn["thought"]
@@ -1573,17 +1616,17 @@ async def handle_ws(request: web.Request):
                         }
                         history_store.append_message(acp_client.session_id, asst_msg)
 
-                        await safe_ws_send(
-                            ws,
+                        await broadcast_ws(
                             {
                                 "type": "result",
                                 "sessionId": acp_client.session_id,
                                 "message": asst_msg,
                                 "sessions": history_store.summaries(),
                             },
+                            ws,
                         )
                     except Exception as exc:
-                        await safe_ws_send(ws, {"type": "error", "message": f"ACP error: {exc}"})
+                        await broadcast_ws({"type": "error", "message": f"ACP error: {exc}"}, ws)
 
                 asyncio.create_task(_run_prompt_turn())
     finally:

@@ -709,15 +709,35 @@ details.acp-diffs[open] > .acp-diffs-bar .acp-d-gchev { transform:rotate(90deg);
     connBadge.textContent = label;
   }
 
-  function scheduleReconnect(delayMs = 2000) {
+  let lastMsgCount = 0, pendingSend = null, disconnectTimer = null;
+  function clearTurnTimers() {
+    if (pendingSend && pendingSend.timer) { clearTimeout(pendingSend.timer); pendingSend.timer = null; }
+    if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; }
+  }
+  function failLiveTurn(errMsg) {
+    clearTurnTimers(); pendingSend = null; sendBtn.disabled = false;
+    const html = `<span style="color:#a4453a;font-weight:600;">❌ ${escapeHtml(errMsg)}</span>`;
+    if (liveTurn && liveTurn.box && liveTurn.box.isConnected) liveTurn.box.innerHTML = html; else addMessage("system", html);
+    liveTurn = null;
+  }
+  function flushPendingSend() {
+    if (!pendingSend || !ws || ws.readyState !== WebSocket.OPEN) return;
+    const item = pendingSend; pendingSend = null; if (item.timer) clearTimeout(item.timer);
+    if (liveTurn) liveTurn.statusTxt.textContent = "Connected, sending to local ACP v1 agent...";
+    try { ws.send(JSON.stringify(item.payload)); } catch (err) { failLiveTurn(`Send failed: ${err.message || err}`); }
+  }
+
+  function scheduleReconnect(delayMs = 1500) {
     if (reconnectTimer) return;
     reconnectTimer = setTimeout(() => { reconnectTimer = null; connectWS(); }, delayMs);
   }
 
-  function connectWS() {
-    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  function connectWS(force = false) {
+    if (!force && ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-    try { ws = new WebSocket(WS_URL); } catch (e) { setConnState(false, "Failed"); scheduleReconnect(3000); return; }
+    if (force && ws && ws.readyState === WebSocket.CONNECTING) return;
+    if (ws && ws.readyState !== WebSocket.CLOSED) { try { ws.close(); } catch (e) {} }
+    try { ws = new WebSocket(WS_URL); } catch (e) { setConnState(false, "Failed"); scheduleReconnect(2500); return; }
     ws.onopen = () => {
       setConnState(true, "ACP v1");
       if (pingTimer) clearInterval(pingTimer);
@@ -730,7 +750,11 @@ details.acp-diffs[open] > .acp-diffs-bar .acp-d-gchev { transform:rotate(90deg);
     ws.onclose = () => {
       if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
       setConnState(false, "Reconnecting...");
-      scheduleReconnect(2000);
+      if (liveTurn && !pendingSend) {
+        if (liveTurn.statusTxt) liveTurn.statusTxt.textContent = "⏳ Connection dropped, reconnecting...";
+        if (!disconnectTimer) disconnectTimer = setTimeout(() => { disconnectTimer = null; if (liveTurn && !pendingSend && !wsConnected) failLiveTurn("Connection lost. You can resend now."); }, 15000);
+      } else if (!liveTurn && !pendingSend) { sendBtn.disabled = false; }
+      scheduleReconnect(1500);
     };
     ws.onerror = () => { try { ws.close(); } catch (e) {} };
     ws.onmessage = (ev) => {
@@ -745,10 +769,21 @@ details.acp-diffs[open] > .acp-diffs-bar .acp-d-gchev { transform:rotate(90deg);
         updateSessionDropdown(data.sessions, data.sessionId);
         const msgs = data.messages || [];
         const sig = `${data.sessionId || ""}:${msgs.length}`;
-        if (data.type !== "ready" || (!liveTurn && sig !== lastRenderedSig)) {
-          lastRenderedSig = sig;
-          renderHistoryMessages(msgs);
+        if (data.type === "ready" && liveTurn && !pendingSend) {
+          if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; }
+          const lastM = msgs[msgs.length - 1];
+          if (msgs.length > lastMsgCount && lastM && lastM.role === "assistant") {
+            clearTurnTimers(); liveTurn = null; sendBtn.disabled = false; lastMsgCount = msgs.length; lastRenderedSig = sig; renderHistoryMessages(msgs);
+          } else if (!data.busy) {
+            failLiveTurn("Previous turn interrupted. You can resend now.");
+          } else if (liveTurn.statusTxt) {
+            liveTurn.statusTxt.textContent = "Reconnected, resuming ACP stream...";
+          }
+        } else if (data.type !== "ready" || (!liveTurn && !pendingSend && sig !== lastRenderedSig)) {
+          if (data.type !== "ready") { clearTurnTimers(); pendingSend = null; liveTurn = null; sendBtn.disabled = false; }
+          lastMsgCount = msgs.length; lastRenderedSig = sig; renderHistoryMessages(msgs);
         }
+        if (pendingSend) flushPendingSend();
       } else if (data.type === "proxy_state") {
         applyProxyState(data.proxy);
       } else if (data.type === "proxy_test_result") {
@@ -767,8 +802,10 @@ details.acp-diffs[open] > .acp-diffs-bar .acp-d-gchev { transform:rotate(90deg);
           showProxyMsg("err", `⚠️ Saved, but ACP reload error: ${data.error}`);
         }
       } else if (data.type === "status") {
+        if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; }
         if (liveTurn) liveTurn.statusTxt.textContent = data.message;
       } else if (data.type === "tick") {
+        if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; }
         if (liveTurn) {
           const extra = [];
           if (liveTurn.thoughtBuf.length) extra.push(`${liveTurn.thoughtBuf.length} thought chars`);
@@ -776,6 +813,7 @@ details.acp-diffs[open] > .acp-diffs-bar .acp-d-gchev { transform:rotate(90deg);
           liveTurn.statusTxt.textContent = `ACP working (${data.elapsed}s${extra.length ? " · " + extra.join(" / ") : ""})...`;
         }
       } else if (data.type === "stream") {
+        if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; }
         if (!liveTurn) return;
         if (data.kind === "thought") {
           liveTurn.thoughtBuf += data.text || "";
@@ -814,15 +852,16 @@ details.acp-diffs[open] > .acp-diffs-bar .acp-d-gchev { transform:rotate(90deg);
           </div>
         `);
         const replyPerm = (optId, label) => {
-          if (wsConnected) ws.send(JSON.stringify({ action: "permission_reply", permId: data.permId, optionId: optId }));
+          if (wsConnected && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: "permission_reply", permId: data.permId, optionId: optId }));
           pCard.innerHTML = `🔐 <b>${escapeHtml(data.toolName)}</b>: ${label}`;
         };
         pCard.querySelector('[data-perm="allow"]').addEventListener("click", () => replyPerm(allowOpt ? allowOpt.optionId : null, "Allowed"));
         pCard.querySelector('[data-perm="deny"]').addEventListener("click", () => replyPerm(denyOpt ? denyOpt.optionId : null, "Denied"));
       } else if (data.type === "result") {
-        sendBtn.disabled = false;
+        clearTurnTimers(); pendingSend = null; sendBtn.disabled = false;
         updateSessionDropdown(data.sessions, data.sessionId);
-        if (liveTurn && data.message) renderAssistantMessage(liveTurn.box, data.message, true);
+        lastMsgCount += 2; lastRenderedSig = `${data.sessionId || currentSessionId || ""}:${lastMsgCount}`;
+        if (liveTurn && data.message) { if (liveTurn.box && liveTurn.box.isConnected) renderAssistantMessage(liveTurn.box, data.message, true); else renderAssistantMessage(addMessage("assistant", ""), data.message, true); }
         liveTurn = null;
       } else if (data.type === "disk_content") {
         const info = getDocAndSelection();
@@ -838,24 +877,29 @@ details.acp-diffs[open] > .acp-diffs-bar .acp-d-gchev { transform:rotate(90deg);
       } else if (data.type === "sync_ok") {
         addMessage("system", `✅ Saved ${escapeHtml(data.filename || "file")} to disk (${data.bytes} B).`);
       } else if (data.type === "error") {
-        sendBtn.disabled = false;
-        const html = `<span style="color:#a4453a;font-weight:600;">❌ ${escapeHtml(data.message)}</span>`;
-        if (liveTurn) { liveTurn.box.innerHTML = html; liveTurn = null; } else addMessage("system", html);
+        failLiveTurn(data.message || "Unknown error");
       }
     };
   }
 
   function sendPrompt() {
     const instruction = promptInput.value.trim();
-    if (!instruction || sendBtn.disabled) return;
-    if (!wsConnected || !ws) return addMessage("system", `⏳ Connecting to local ACP server (:${ACP_PORT})...`);
+    if (!instruction) return;
+    if (sendBtn.disabled && !liveTurn && !pendingSend) sendBtn.disabled = false;
+    if (sendBtn.disabled) return;
     const info = getDocAndSelection();
     if (!info) return addMessage("system", "Open a .tex file in the editor first.");
+    const payload = { action: "prompt", instruction, document: info.doc, selection: info.selText, selection_from: info.from, selection_to: info.to, selection_label: info.selLabel, modelId: modelSel.value };
     promptInput.value = ""; sendBtn.disabled = true;
     const tag = info.selLabel ? `<div class="acp-stag">✂️ ${escapeHtml(info.selLabel)}</div><br>` : "";
     addMessage("user", `${tag}${escapeHtml(instruction).replace(/\n/g, "<br>")}`);
     liveTurn = createLiveTurnBox();
-    ws.send(JSON.stringify({ action: "prompt", instruction, document: info.doc, selection: info.selText, selection_from: info.from, selection_to: info.to, selection_label: info.selLabel, modelId: modelSel.value }));
+    if (wsConnected && ws && ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify(payload)); return; } catch (err) {}
+    }
+    liveTurn.statusTxt.textContent = "⏳ Connecting to local ACP v1 agent, will send automatically...";
+    pendingSend = { payload, timer: setTimeout(() => { if (pendingSend) failLiveTurn("ACP connection timed out. Please retry."); }, 25000) };
+    connectWS(true);
   }
 
   setInterval(() => {
