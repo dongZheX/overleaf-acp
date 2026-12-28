@@ -40,7 +40,9 @@ Why this architecture?
 - **Persistent Chat History**: Full conversation log (thoughts, tool cards, patches, timestamps) is saved locally in `data/chat_history.json` and restored across reloads.
 - **Ergonomic Input**: `Enter` sends, `Shift+Enter` inserts a newline, full CJK IME composition safety (`isComposing`), and `Ctrl/Cmd + K` toggles the copilot drawer inside Overleaf.
 - **Clean PDF View**: Automatically suppresses Overleaf's auto-popping File Outline / PDF Document Outline sidebar after compilation.
-- **Standalone Mode Included**: Open `http://127.0.0.1:8885` directly for a fast 3-pane LaTeX Studio without needing Overleaf.
+- **Multi-PDF / LaTeX Bundle Switcher**: Auto-discovers all `.tex` + `.pdf` and standalone `.pdf` files under `BUNDLES_DIR` (defaults to `TEX_FILE`'s directory), lets you switch bundles or duplicate `.tex` variants with one click (`＋`), keeps per-bundle compile/download/disk-sync isolated, and passes the active bundle & page count to the ACP agent.
+- **Resilient ACP Stream Recovery**: Automatically recovers completed JSON replies if an ACP agent lingers on a background shell task or hits timeout, with auto-queued sends across reconnects.
+- **Standalone Mode Included**: Open `http://127.0.0.1:8885` directly for a fast 3-pane LaTeX Studio (with collapsible `.tex` editor) without needing Overleaf.
 
 ---
 

@@ -37,6 +37,13 @@
   .tb-btn:hover { background: rgba(255,255,255,.22); }
   .tb-btn.primary { background: var(--cobalt); border-color: #3b82f6; }
   .tb-btn.green { background: var(--emerald); border-color: #14b8a6; }
+  .tb-btn:disabled, .tb-btn.disabled { opacity: .42; pointer-events: none; cursor: not-allowed; }
+  .bundle-picker { display: inline-flex; align-items: center; gap: 5px; padding: 2px 4px 2px 8px; border-radius: 8px; background: rgba(255,255,255,.11); border: 1px solid rgba(255,255,255,.22); }
+  .bundle-sel { background: transparent; color: #f8fafc; border: none; outline: none; font-size: 12px; font-weight: 600; max-width: 240px; cursor: pointer; padding: 3px 4px 3px 0; font-family: var(--sans); }
+  .bundle-sel option, .bundle-sel optgroup { background: #1e293b; color: #f8fafc; font-weight: 500; }
+  .bundle-add-btn { width: 24px; height: 24px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.1); color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .bundle-add-btn:hover { background: rgba(255,255,255,.24); }
+  .bundle-add-btn:disabled { opacity: .4; cursor: not-allowed; }
 
   .workspace { flex: 1; display: flex; min-height: 0; overflow: hidden; }
   .pane { display: flex; flex-direction: column; min-width: 240px; min-height: 0; }
@@ -178,6 +185,11 @@
   <header class="topbar">
     <div class="tb-left">
       <div class="brand"><span>Overleaf ACP Studio</span><span class="brand-pill" id="acp-badge">Connecting...</span></div>
+      <div class="bundle-picker" title="Switch between PDF / LaTeX bundles">
+        <span style="font-size:12px;opacity:.88;">📦</span>
+        <select class="bundle-sel" id="bundle-sel"><option value="">Loading bundles...</option></select>
+        <button class="bundle-add-btn" id="btn-dup-bundle" title="Duplicate current .tex into a new bundle">＋</button>
+      </div>
       <span class="status-pill ok" id="compile-status">Ready</span>
     </div>
     <div class="tb-right">
@@ -185,8 +197,8 @@
       <button class="tb-btn primary" id="btn-compile">⚡ Compile (⌘S)</button>
       <button class="tb-btn" id="btn-undo">↩ Undo</button>
       <button class="tb-btn green" id="btn-sync-ol" style="display:none;">⇄ Sync Overleaf</button>
-      <a class="tb-btn" href="/api/pdf?download=1" target="_blank">⬇ PDF</a>
-      <a class="tb-btn" href="/api/tex" target="_blank">⬇ .tex</a>
+      <a class="tb-btn" id="btn-dl-pdf" href="/api/pdf?download=1" target="_blank">⬇ PDF</a>
+      <a class="tb-btn" id="btn-dl-tex" href="/api/tex" target="_blank">⬇ .tex</a>
       <button class="tb-btn" id="btn-logout">Logout</button>
     </div>
   </header>
@@ -205,7 +217,7 @@
     </section>
     <div class="resizer" id="resizer-1"></div>
     <section class="pane" id="pane-pdf">
-      <div class="pane-head"><span>📄 Live PDF Preview</span><span class="pane-sub" id="pdf-compiler">xelatex</span></div>
+      <div class="pane-head"><span id="pdf-title">📄 Live PDF Preview</span><span class="pane-sub" id="pdf-compiler">xelatex</span></div>
       <div id="pdf-compiling"><span class="spin" style="border-color:rgba(255,255,255,.3);border-top-color:#60a5fa;width:11px;height:11px;"></span><span>Compiling PDF...</span></div>
       <iframe id="pdf-frame" title="PDF Preview"></iframe>
       <div id="compile-log-bar"></div>
@@ -276,6 +288,7 @@
   const liveBanner = $("live-banner"), liveBannerTxt = $("live-banner-txt"), msgsBox = $("msgs");
   const agyPrompt = $("agy-prompt"), agySend = $("agy-send"), acpBadge = $("acp-badge"), modelSel = $("model-sel"), sessSel = $("sess-sel");
   const ctxPill = $("ctx-pill"), chkAutoApply = $("chk-auto-apply"), chkAutoOL = $("chk-auto-ol");
+  const bundleSel = $("bundle-sel"), btnDupBundle = $("btn-dup-bundle"), btnCompile = $("btn-compile"), btnSyncOl = $("btn-sync-ol"), btnDlPdf = $("btn-dl-pdf"), btnDlTex = $("btn-dl-tex"), pdfTitle = $("pdf-title");
   const btnProxy = $("btn-proxy"), proxyPanel = $("proxy-panel"), pmEff = $("pm-eff"), pmSys = $("pm-sys"), pmFields = $("pm-fields");
   const pmHttp = $("pm-http"), pmHttps = $("pm-https"), pmAll = $("pm-all"), pmNo = $("pm-no"), pmTestBtn = $("pm-test"), pmSaveBtn = $("pm-save"), pmRes = $("pm-res");
   let proxyMode = "system";
@@ -308,7 +321,7 @@
   const readProxyForm = () => ({ mode: proxyMode, http_proxy: pmHttp.value.trim(), https_proxy: pmHttps.value.trim(), all_proxy: pmAll.value.trim(), no_proxy: pmNo.value.trim() });
   const showProxyMsg = (cls, txt) => { pmRes.className = "pm-res " + cls; pmRes.textContent = txt; };
 
-  let ws = null, wsReady = false, reconnectTimer = null, pingTimer = null, lastRenderedSig = "", currentSessionId = null, lastSnapshot = null, isAnimating = false, animState = null, liveTurn = null;
+  let ws = null, wsReady = false, reconnectTimer = null, pingTimer = null, lastRenderedSig = "", currentSessionId = null, currentBundleId = "", currentBundleHasTex = true, currentBundlePages = 0, bundlesList = [], lastSnapshot = null, isAnimating = false, animState = null, liveTurn = null;
   const escHtml = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const toolIcon = (k, n) => { const s = ((k||"")+(n||"")).toLowerCase(); return s.includes("read")||s.includes("view") ? "📖" : s.includes("grep")||s.includes("search")||s.includes("find") ? "🔍" : s.includes("web")||s.includes("fetch") ? "🌐" : "🔧"; };
 
@@ -346,7 +359,12 @@
   texInput.addEventListener("input", () => { if (!isAnimating) { animState = null; renderEditor(); } });
   texInput.addEventListener("scroll", () => { backdrop.scrollTop = texInput.scrollTop; backdrop.scrollLeft = texInput.scrollLeft; gutter.scrollTop = texInput.scrollTop; });
   const getSelLabel = () => { const s = texInput.selectionStart, e = texInput.selectionEnd; if (e <= s) return ""; return `L${texInput.value.slice(0,s).split("\n").length}-L${texInput.value.slice(0,e).split("\n").length}`; };
-  const updatePill = () => { const l = getSelLabel(); if (l) { ctxPill.textContent = `✂️ ${l} (${texInput.selectionEnd - texInput.selectionStart} chars)`; ctxPill.classList.add("sel"); } else { ctxPill.textContent = `📄 Full document (${texInput.value.length} chars)`; ctxPill.classList.remove("sel"); } };
+  const updatePill = () => {
+    if (!currentBundleHasTex) { ctxPill.textContent = `📄 ${currentBundleId || "PDF"} (Preview)`; ctxPill.classList.remove("sel"); return; }
+    const l = getSelLabel();
+    if (l) { ctxPill.textContent = `✂️ ${l} (${texInput.selectionEnd - texInput.selectionStart} chars)`; ctxPill.classList.add("sel"); }
+    else { ctxPill.textContent = `📄 ${currentBundleId ? currentBundleId + ".tex" : "Full document"} (${texInput.value.length} chars)`; ctxPill.classList.remove("sel"); }
+  };
   texInput.addEventListener("keyup", updatePill); texInput.addEventListener("mouseup", updatePill);
 
   function findFlexibleSpan(doc, needle) {
@@ -429,39 +447,102 @@
 
   const pdfCompilingBadge = $("pdf-compiling");
   let isCompiling = false, compileQueued = false;
-  const reloadPdfFrame = (ts) => { pdfFrame.src = `/api/pdf/r_${ts || Date.now()}.pdf#navpanes=0`; };
+  const reloadPdfFrame = (ts) => {
+    const bq = currentBundleId ? `?bundle=${encodeURIComponent(currentBundleId)}` : "";
+    pdfFrame.src = `/api/pdf/r_${ts || Date.now()}.pdf${bq}#navpanes=0`;
+  };
 
-  async function loadDoc() {
-    const r = await fetch("/api/doc"); if (r.status === 401) return showLogin();
+  function renderBundleOptions() {
+    const texB = bundlesList.filter((b) => b.has_tex), pdfB = bundlesList.filter((b) => !b.has_tex);
+    const opt = (b) => `<option value="${escHtml(b.id)}"${b.id === currentBundleId ? " selected" : ""}>${escHtml(b.label)}${b.pages ? ` (${b.pages}p)` : ""}</option>`;
+    let h = "";
+    if (texB.length) h += `<optgroup label="📝 Editable LaTeX + PDF">${texB.map(opt).join("")}</optgroup>`;
+    if (pdfB.length) h += `<optgroup label="📄 PDF Preview Only">${pdfB.map(opt).join("")}</optgroup>`;
+    bundleSel.innerHTML = h || `<option value="">No bundles found</option>`;
+  }
+
+  async function loadBundles(preferredId = "") {
+    const r = await fetch("/api/bundles");
+    if (r.status === 401) { showLogin(); return null; }
     const d = await r.json();
-    $("doc-title").textContent = `📝 ${d.filename}`; $("pdf-compiler").textContent = d.compiler || "xelatex";
-    if (d.overleaf_configured) { $("btn-sync-ol").style.display = "inline-flex"; $("lbl-auto-ol").style.display = "inline-flex"; }
-    texInput.value = d.content; animState = null; renderEditor(); updatePill();
+    bundlesList = d.bundles || [];
+    const urlB = new URLSearchParams(location.search).get("bundle") || "";
+    let saved = ""; try { saved = localStorage.getItem("overleaf_acp_bundle") || ""; } catch (e) {}
+    let chosen = "";
+    for (const c of [preferredId, currentBundleId, urlB, saved, d.default_bundle]) {
+      if (c && bundlesList.some((b) => b.id === c)) { chosen = c; break; }
+    }
+    if (!chosen && bundlesList.length) chosen = bundlesList[0].id;
+    currentBundleId = chosen;
+    renderBundleOptions();
+    return chosen;
+  }
+
+  function syncBundleChrome(d) {
+    const enc = encodeURIComponent(d.bundle || "");
+    currentBundleId = d.bundle || currentBundleId;
+    currentBundleHasTex = !!d.has_tex;
+    currentBundlePages = d.pages || 0;
+    try { localStorage.setItem("overleaf_acp_bundle", currentBundleId); } catch (e) {}
+    try { const u = new URL(location.href); u.searchParams.set("bundle", currentBundleId); history.replaceState(null, "", u.toString()); } catch (e) {}
+    btnDlPdf.href = `/api/pdf?bundle=${enc}&download=1`;
+    btnDlTex.href = `/api/tex?bundle=${enc}`;
+    btnDlTex.classList.toggle("disabled", !currentBundleHasTex);
+    btnCompile.disabled = !currentBundleHasTex;
+    btnSyncOl.disabled = !currentBundleHasTex;
+    btnDupBundle.disabled = !currentBundleHasTex;
+    texInput.readOnly = !currentBundleHasTex;
+    $("doc-title").textContent = currentBundleHasTex ? `📝 ${d.filename}` : `📄 ${d.pdf_filename || d.filename} (PDF only)`;
+    pdfTitle.textContent = `📄 ${d.pdf_filename || d.filename}`;
+    $("pdf-compiler").textContent = currentBundleHasTex ? (d.compiler || "xelatex") : "PDF preview";
+    if (d.overleaf_configured) { btnSyncOl.style.display = "inline-flex"; $("lbl-auto-ol").style.display = "inline-flex"; }
+    compileStatus.textContent = currentBundleHasTex ? `${d.pages} page(s) · Ready` : `${d.pages} page(s) · PDF only`;
+    compileStatus.className = currentBundleHasTex ? "status-pill ok" : "status-pill";
+    const found = bundlesList.find((b) => b.id === currentBundleId);
+    if (found) found.pages = currentBundlePages;
+    renderBundleOptions();
+  }
+
+  async function loadDoc(bundleId = "") {
+    const target = bundleId || currentBundleId;
+    const r = await fetch(`/api/doc${target ? `?bundle=${encodeURIComponent(target)}` : ""}`);
+    if (r.status === 401) return showLogin();
+    if (!r.ok) return;
+    const d = await r.json();
+    syncBundleChrome(d);
+    lastSnapshot = null;
+    texInput.value = d.has_tex ? d.content : `% Bundle "${d.pdf_filename || d.bundle}" is PDF-only (no editable .tex source).\n% Preview or download the PDF directly, or switch to an editable LaTeX bundle above.`;
+    animState = null; renderEditor(); updatePill();
     reloadPdfFrame(d.pdf_ts || Date.now());
-    compileStatus.textContent = `${d.pages} page(s) · Ready`; compileStatus.className = "status-pill ok";
   }
 
   async function saveAndCompile() {
+    if (!currentBundleHasTex) return { ok: false, error: "PDF-only bundle cannot be compiled" };
     if (isCompiling) { compileQueued = true; return { ok: true, queued: true, pages: "-", elapsed: "queued" }; }
     isCompiling = true;
     compileStatus.textContent = "⏳ Compiling..."; compileStatus.className = "status-pill"; compileLogBar.style.display = "none";
     if (pdfCompilingBadge) pdfCompilingBadge.classList.add("show");
     let finalRes = { ok: false, error: "Unknown error" };
     try {
-      const r = await fetch("/api/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: texInput.value }) });
+      const r = await fetch("/api/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bundle: currentBundleId, content: texInput.value }) });
       if (r.status === 401) { compileStatus.textContent = "🔒 Auth expired"; compileStatus.className = "status-pill err"; return { ok: false, status: 401, error: "Unauthorized" }; }
       const d = await r.json();
-      if (r.ok && d.ok) { compileStatus.textContent = `${d.pages} page(s) · 0 errors (${d.elapsed}s)`; compileStatus.className = "status-pill ok"; reloadPdfFrame(d.ts || Date.now()); finalRes = d; }
-      else { const errMsg = d.error || (d.errors || []).join("; ") || `HTTP ${r.status}`; compileStatus.textContent = `❌ Build failed${d.elapsed ? ` (${d.elapsed}s)` : ""}`; compileStatus.className = "status-pill err"; compileLogBar.textContent = errMsg + (d.log_tail ? "\n\n" + d.log_tail : ""); compileLogBar.style.display = "block"; finalRes = { ok: false, error: errMsg, status: r.status }; }
+      if (r.ok && d.ok) {
+        currentBundlePages = d.pages || currentBundlePages;
+        compileStatus.textContent = `${d.pages} page(s) · 0 errors (${d.elapsed}s)`; compileStatus.className = "status-pill ok";
+        const found = bundlesList.find((b) => b.id === currentBundleId); if (found) { found.pages = d.pages; renderBundleOptions(); }
+        reloadPdfFrame(d.ts || Date.now()); finalRes = d;
+      } else { const errMsg = d.error || (d.errors || []).join("; ") || `HTTP ${r.status}`; compileStatus.textContent = `❌ Build failed${d.elapsed ? ` (${d.elapsed}s)` : ""}`; compileStatus.className = "status-pill err"; compileLogBar.textContent = errMsg + (d.log_tail ? "\n\n" + d.log_tail : ""); compileLogBar.style.display = "block"; finalRes = { ok: false, error: errMsg, status: r.status }; }
     } catch (e) { compileStatus.textContent = "❌ Compile failed"; compileStatus.className = "status-pill err"; finalRes = { ok: false, error: e.message || String(e) }; }
     finally { isCompiling = false; if (pdfCompilingBadge) pdfCompilingBadge.classList.remove("show"); if (compileQueued) { compileQueued = false; saveAndCompile(); } }
     return finalRes;
   }
 
   async function syncToOverleaf(silent = false, skipCompile = false) {
-    if (!skipCompile) await fetch("/api/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: texInput.value }) });
-    const r = await fetch("/api/sync-overleaf", { method: "POST" }); const d = await r.json();
-    if (!silent) addMsg("system", d.ok ? "✅ Synced to Overleaf CE." : `❌ Sync failed: ${d.output || d.error}`);
+    if (!currentBundleHasTex) return;
+    if (!skipCompile) await fetch("/api/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bundle: currentBundleId, content: texInput.value }) });
+    const r = await fetch("/api/sync-overleaf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bundle: currentBundleId }) }); const d = await r.json();
+    if (!silent) addMsg("system", d.ok ? `✅ Synced "${escHtml(currentBundleId)}.tex" to Overleaf CE.` : `❌ Sync failed: ${d.output || d.error}`);
   }
 
   const addMsg = (role, html) => { const d = document.createElement("div"); d.className = "msg " + role; d.innerHTML = html; msgsBox.appendChild(d); msgsBox.scrollTop = msgsBox.scrollHeight; return d; };
@@ -593,9 +674,12 @@
         if (Array.isArray(d.availableModels) && d.availableModels.length) modelSel.innerHTML = d.availableModels.map((m) => `<option value="${escHtml(m.modelId)}" ${m.modelId === d.currentModelId ? "selected" : ""}>${escHtml(m.name || m.modelId)}</option>`).join("");
         if (d.ok !== false && !d.error) { wsReady = true; acpBadge.textContent = "ACP v1 Live"; showProxyMsg("ok", `✅ Saved (${d.proxy ? d.proxy.effective : "OK"}) & reloaded ACP agent.`); }
         else showProxyMsg("err", `⚠️ Saved, but ACP reload error: ${d.error}`);
-      } else if (d.type === "disk_updated" && !isAnimating && d.content !== texInput.value) {
-        texInput.value = d.content; animState = null; renderEditor(); reloadPdfFrame(d.pdf_ts || Date.now());
-        addMsg("system", "📥 Reloaded external disk changes.");
+      } else if (d.type === "disk_updated") {
+        loadBundles(currentBundleId);
+        if ((!d.bundle || d.bundle === currentBundleId) && currentBundleHasTex && !isAnimating && d.content !== texInput.value) {
+          texInput.value = d.content; animState = null; renderEditor(); reloadPdfFrame(d.pdf_ts || Date.now());
+          addMsg("system", `📥 Reloaded external disk changes for "${escHtml(d.bundle || currentBundleId)}.tex".`);
+        }
       } else if (d.type === "status" && liveTurn) { if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; } liveTurn.st.textContent = d.message; }
       else if (d.type === "tick" && liveTurn) { if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; } liveTurn.st.textContent = `ACP working (${d.elapsed}s)...`; }
       else if (d.type === "stream" && liveTurn) {
@@ -628,7 +712,7 @@
     if (agySend.disabled && !liveTurn && !pendingSend) agySend.disabled = false;
     if (agySend.disabled) return;
     const s = texInput.selectionStart, e = texInput.selectionEnd, selText = e > s ? texInput.value.slice(s, e) : "", selLabel = getSelLabel();
-    const payload = { action: "prompt", instruction: inst, document: texInput.value, selection: selText, selection_from: s, selection_to: e, selection_label: selLabel, modelId: modelSel.value };
+    const payload = { action: "prompt", bundle: currentBundleId, pages: currentBundlePages, instruction: inst, document: texInput.value, selection: selText, selection_from: s, selection_to: e, selection_label: selLabel, modelId: modelSel.value };
     agyPrompt.value = ""; agySend.disabled = true;
     addMsg("user", `${selLabel ? `<div class="sel-tag">✂️ ${escHtml(selLabel)}</div><br>` : ""}${escHtml(inst).replace(/\n/g, "<br>")}`);
     liveTurn = createLiveTurn();
@@ -641,7 +725,23 @@
   }
 
   const showLogin = () => { loginView.style.display = "flex"; appView.style.display = "none"; };
-  const showApp = () => { loginView.style.display = "none"; appView.style.display = "flex"; loadDoc(); connectACP(); };
+  const showApp = async () => { loginView.style.display = "none"; appView.style.display = "flex"; const chosen = await loadBundles(); if (chosen) await loadDoc(chosen); connectACP(); };
+  bundleSel.addEventListener("change", async () => {
+    const nextId = bundleSel.value;
+    if (!nextId || nextId === currentBundleId) return;
+    await loadDoc(nextId);
+    addMsg("system", `📦 Switched bundle to <b>${escHtml(nextId)}</b> (${currentBundlePages}p · ${currentBundleHasTex ? "editable" : "PDF preview"}).`);
+  });
+  btnDupBundle.addEventListener("click", async () => {
+    if (!currentBundleHasTex) return;
+    const newName = window.prompt(`Duplicate "${currentBundleId}.tex" into a new bundle (name without extension):`, `${currentBundleId}_copy`);
+    if (!newName || !newName.trim()) return;
+    const r = await fetch("/api/bundles/duplicate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_id: currentBundleId, new_name: newName.trim() }) });
+    const d = await r.json();
+    if (!r.ok || !d.ok) { addMsg("system", `❌ Failed to create bundle: ${escHtml(d.error || "Unknown error")}`); return; }
+    await loadBundles(d.bundle); await loadDoc(d.bundle);
+    addMsg("system", `✨ Created and switched to <b>${escHtml(d.bundle)}.tex</b>.`);
+  });
   $("login-form").addEventListener("submit", async (e) => { e.preventDefault(); $("login-err").textContent = ""; const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: $("u-input").value, password: $("p-input").value }) }); const d = await r.json(); if (r.ok) showApp(); else $("login-err").textContent = d.error || "Login failed"; });
   $("btn-logout").addEventListener("click", async () => { await fetch("/api/logout", { method: "POST" }); if (ws) ws.close(); showLogin(); });
   $("btn-compile").addEventListener("click", saveAndCompile);

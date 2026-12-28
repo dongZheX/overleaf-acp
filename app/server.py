@@ -66,6 +66,8 @@ BIND_HOST = os.environ.get("BIND_HOST", "127.0.0.1")
 BIND_PORT = int(os.environ.get("BIND_PORT", "8885"))
 LATEX_COMPILER = os.environ.get("LATEX_COMPILER", "xelatex")
 TEX_FILE = Path(os.environ.get("TEX_FILE", str(ROOT_DIR / "examples" / "sample_resume.tex"))).resolve()
+BUNDLES_DIR = Path(os.environ.get("BUNDLES_DIR", str(TEX_FILE.parent))).resolve()
+DEFAULT_BUNDLE_ID = TEX_FILE.stem
 PDF_FILE = TEX_FILE.with_suffix(".pdf")
 ACP_COMMAND = shlex.split(os.environ.get("ACP_COMMAND", "agy acp --stdio"))
 ACP_CWD = str(Path(os.environ.get("ACP_CWD", str(TEX_FILE.parent))).resolve())
@@ -1026,16 +1028,20 @@ class OfficialACPClient:
                 tools_order = []
                 tools_map = {}
                 t0 = time.time()
+                last_activity = [t0]
+                last_msg_ts = [0.0]
 
                 async def _cb(upd: dict):
                     kind = upd.get("sessionUpdate")
                     content = upd.get("content") or {}
                     txt = content.get("text") if isinstance(content, dict) else ""
+                    last_activity[0] = time.time()
                     if kind == "agent_thought_chunk" and txt:
                         thoughts.append(txt)
                         await on_event("thought", {"text": txt, "elapsed": round(time.time() - t0, 1)})
                     elif kind == "agent_message_chunk" and txt:
                         chunks.append(txt)
+                        last_msg_ts[0] = time.time()
                         await on_event("message", {"text": txt, "elapsed": round(time.time() - t0, 1)})
                     elif kind in ("tool_call", "tool_call_update"):
                         tid = upd.get("toolCallId") or f"tc_{len(tools_order)}"
@@ -1072,21 +1078,56 @@ class OfficialACPClient:
                 hb_task = asyncio.create_task(_heartbeat())
                 self._update_callback = _cb
                 self._perm_callback = on_perm
+                rpc_task = None
                 try:
-                    res = await asyncio.wait_for(
+                    rpc_task = asyncio.create_task(
                         self._rpc(
                             "session/prompt",
                             {"sessionId": self.session_id, "prompt": [{"type": "text", "text": prompt_text}]},
-                        ),
-                        timeout=300,
+                        )
                     )
+                    deadline = t0 + 300.0
+                    while not rpc_task.done():
+                        now = time.time()
+                        if now >= deadline:
+                            raise asyncio.TimeoutError("ACP response timed out (300s)")
+                        if last_msg_ts[0] > 0 and (now - last_activity[0]) >= 12.0:
+                            raw_so_far = "".join(chunks)
+                            parsed_so_far = extract_json_object(raw_so_far)
+                            if isinstance(parsed_so_far, dict) and parsed_so_far.get("reply"):
+                                rpc_task.cancel()
+                                try:
+                                    await rpc_task
+                                except BaseException:
+                                    pass
+                                await self.close()
+                                return {
+                                    "raw_reply": raw_so_far,
+                                    "thought": "".join(thoughts),
+                                    "tools": tools_order,
+                                    "acp_res": {"stopReason": "recovered_after_bg_task"},
+                                }
+                        await asyncio.sleep(0.5)
+                    res = rpc_task.result()
                     return {"raw_reply": "".join(chunks), "thought": "".join(thoughts), "tools": tools_order, "acp_res": res}
                 except Exception as exc:
+                    if rpc_task and not rpc_task.done():
+                        rpc_task.cancel()
+                    raw_so_far = "".join(chunks)
                     msg_l = str(exc).lower()
                     is_broken = any(k in msg_l for k in ("closed", "stdin unavailable", "broken pipe", "reset"))
                     await self.close()
+                    if raw_so_far.strip() and isinstance(exc, asyncio.TimeoutError):
+                        return {
+                            "raw_reply": raw_so_far,
+                            "thought": "".join(thoughts),
+                            "tools": tools_order,
+                            "acp_res": {"stopReason": "timeout_recovered"},
+                        }
                     if attempt == 0 and is_broken:
                         continue
+                    if not str(exc).strip():
+                        raise RuntimeError(f"{exc.__class__.__name__}") from exc
                     raise
                 finally:
                     self._update_callback = None
@@ -1122,16 +1163,126 @@ class OfficialACPClient:
 
 acp_client = OfficialACPClient()
 compile_lock = asyncio.Lock()
-last_known_mtime = TEX_FILE.stat().st_mtime if TEX_FILE.exists() else 0.0
+last_known_mtimes = {}
+
+
+# ==================== Multi-PDF / LaTeX Bundle Registry ====================
+def _pdf_page_count(pdf_path: Path) -> int:
+    if not pdf_path or not pdf_path.exists():
+        return 0
+    try:
+        info = subprocess.check_output(["pdfinfo", str(pdf_path)], text=True, timeout=5)
+        m = re.search(r"Pages:\s+(\d+)", info)
+        if m:
+            return int(m.group(1))
+    except Exception:
+        pass
+    return 0
+
+
+def _sanitize_bundle_id(bundle_id: str) -> str:
+    bid = (bundle_id or "").strip()
+    if bid.endswith(".tex") or bid.endswith(".pdf"):
+        bid = bid[:-4]
+    if not bid or "/" in bid or "\\" in bid or ".." in bid or bid.startswith("."):
+        return ""
+    return bid
+
+
+def list_bundles() -> list:
+    if not BUNDLES_DIR.is_dir():
+        return []
+    stems = {}
+    for entry in BUNDLES_DIR.iterdir():
+        if entry.name.startswith(".") or not entry.is_file():
+            continue
+        if entry.suffix == ".tex":
+            stems.setdefault(entry.stem, {})["tex"] = entry
+        elif entry.suffix == ".pdf":
+            stems.setdefault(entry.stem, {})["pdf"] = entry
+
+    if TEX_FILE.exists() and TEX_FILE.parent == BUNDLES_DIR:
+        stems.setdefault(TEX_FILE.stem, {})["tex"] = TEX_FILE
+
+    bundles = []
+    for stem, paths in stems.items():
+        tex_p = paths.get("tex")
+        pdf_p = paths.get("pdf")
+        has_tex = bool(tex_p and tex_p.exists())
+        has_pdf = bool(pdf_p and pdf_p.exists())
+        if not has_tex and not has_pdf:
+            continue
+        mtime = max(
+            tex_p.stat().st_mtime if has_tex else 0.0,
+            pdf_p.stat().st_mtime if has_pdf else 0.0,
+        )
+        pdf_ts = int(pdf_p.stat().st_mtime * 1000) if has_pdf else 0
+        pages = _pdf_page_count(pdf_p) if has_pdf else 0
+        bundles.append(
+            {
+                "id": stem,
+                "label": stem,
+                "tex_filename": f"{stem}.tex" if has_tex else "",
+                "pdf_filename": f"{stem}.pdf",
+                "tex_path": BUNDLES_DIR / f"{stem}.tex",
+                "pdf_path": BUNDLES_DIR / f"{stem}.pdf",
+                "has_tex": has_tex,
+                "has_pdf": has_pdf,
+                "pages": pages,
+                "mtime": mtime,
+                "pdf_ts": pdf_ts,
+            }
+        )
+
+    def _sort_key(b):
+        if b["id"] == DEFAULT_BUNDLE_ID:
+            return (0, 0, "")
+        if b["has_tex"] and b["id"].startswith(DEFAULT_BUNDLE_ID):
+            return (0, 1, b["id"])
+        if b["has_tex"]:
+            return (1, -b["mtime"], b["id"])
+        return (2, -b["mtime"], b["id"])
+
+    bundles.sort(key=_sort_key)
+    return bundles
+
+
+def resolve_bundle(bundle_id: str = "") -> dict:
+    bid = _sanitize_bundle_id(bundle_id)
+    bundles = list_bundles()
+    if bid:
+        for b in bundles:
+            if b["id"] == bid:
+                return b
+        raise web.HTTPNotFound(text=f"Bundle not found: {bid}")
+    for b in bundles:
+        if b["id"] == DEFAULT_BUNDLE_ID:
+            return b
+    if bundles:
+        return bundles[0]
+    raise web.HTTPNotFound(text="No PDF/LaTeX bundles found")
+
+
+for _b in list_bundles():
+    if _b["has_tex"]:
+        try:
+            last_known_mtimes[_b["id"]] = _b["tex_path"].stat().st_mtime
+        except Exception:
+            pass
 
 
 # ==================== LaTeX Compilation ====================
-def run_latex_sync() -> dict:
+def run_latex_sync(bundle_id: str = "") -> dict:
+    b = resolve_bundle(bundle_id)
+    if not b["has_tex"]:
+        return {"ok": False, "error": "This bundle is PDF-only and has no .tex source to compile", "bundle": b["id"]}
+    tex_path = b["tex_path"]
+    pdf_path = b["pdf_path"]
     t0 = time.time()
     tmp_dir = DATA_DIR / "_build_tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     tmp_tex = tmp_dir / "document.tex"
-    shutil.copy2(TEX_FILE, tmp_tex)
+    shutil.copy2(tex_path, tmp_tex)
 
     p1 = subprocess.run(
         [LATEX_COMPILER, "-interaction=nonstopmode", "-halt-on-error", "document.tex"],
@@ -1163,17 +1314,12 @@ def run_latex_sync() -> dict:
 
     built_pdf = tmp_dir / "document.pdf"
     if ok and built_pdf.exists():
-        shutil.copy2(built_pdf, PDF_FILE)
-        try:
-            info = subprocess.check_output(["pdfinfo", str(PDF_FILE)], text=True, timeout=5)
-            m = re.search(r"Pages:\s+(\d+)", info)
-            if m:
-                pages = int(m.group(1))
-        except Exception:
-            pass
+        shutil.copy2(built_pdf, pdf_path)
+        pages = _pdf_page_count(pdf_path)
 
     return {
         "ok": ok,
+        "bundle": b["id"],
         "pages": pages,
         "missing": missing,
         "overfull": overfull,
@@ -1184,21 +1330,23 @@ def run_latex_sync() -> dict:
     }
 
 
-def save_tex_atomic(content: str):
-    global last_known_mtime
+def save_tex_atomic(content: str, bundle_id: str = ""):
+    b = resolve_bundle(bundle_id)
+    tex_path = b["tex_path"]
+    safe_prefix = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", b["id"])[:48]
     ts = time.strftime("%Y%m%d-%H%M%S")
-    if TEX_FILE.exists():
+    if tex_path.exists():
         try:
-            shutil.copy2(TEX_FILE, HISTORY_DIR / f"doc_{ts}.tex")
+            shutil.copy2(tex_path, HISTORY_DIR / f"{safe_prefix}_{ts}.tex")
             snaps = sorted(HISTORY_DIR.iterdir())
-            for old in snaps[:-25]:
+            for old in snaps[:-40]:
                 old.unlink()
         except Exception:
             pass
-    tmp = TEX_FILE.with_suffix(".tex.tmp")
+    tmp = tex_path.with_suffix(".tex.tmp")
     tmp.write_text(content, encoding="utf-8")
-    os.replace(tmp, TEX_FILE)
-    last_known_mtime = TEX_FILE.stat().st_mtime
+    os.replace(tmp, tex_path)
+    last_known_mtimes[b["id"]] = tex_path.stat().st_mtime
 
 
 # ==================== Routes ====================
@@ -1237,31 +1385,69 @@ async def handle_logout(request: web.Request):
     return resp
 
 
+async def handle_list_bundles(request: web.Request):
+    await require_auth(request)
+    public_bundles = [
+        {
+            "id": b["id"],
+            "label": b["label"],
+            "tex_filename": b["tex_filename"],
+            "pdf_filename": b["pdf_filename"],
+            "has_tex": b["has_tex"],
+            "has_pdf": b["has_pdf"],
+            "pages": b["pages"],
+            "mtime": b["mtime"],
+            "pdf_ts": b["pdf_ts"],
+        }
+        for b in list_bundles()
+    ]
+    return web.json_response({"ok": True, "default_bundle": DEFAULT_BUNDLE_ID, "bundles": public_bundles})
+
+
+async def handle_duplicate_bundle(request: web.Request):
+    await require_auth(request)
+    data = await request.json()
+    source_id = data.get("source_id") or DEFAULT_BUNDLE_ID
+    new_name = _sanitize_bundle_id(data.get("new_name") or "")
+    if not new_name:
+        return web.json_response({"error": "Invalid bundle name"}, status=400)
+    src = resolve_bundle(source_id)
+    if not src["has_tex"]:
+        return web.json_response({"error": "Only bundles with a .tex source can be duplicated"}, status=400)
+    dst_tex = BUNDLES_DIR / f"{new_name}.tex"
+    dst_pdf = BUNDLES_DIR / f"{new_name}.pdf"
+    if dst_tex.exists() or dst_pdf.exists():
+        return web.json_response({"error": f"Bundle already exists: {new_name}"}, status=409)
+    shutil.copy2(src["tex_path"], dst_tex)
+    if src["has_pdf"]:
+        shutil.copy2(src["pdf_path"], dst_pdf)
+    last_known_mtimes[new_name] = dst_tex.stat().st_mtime
+    return web.json_response({"ok": True, "bundle": new_name})
+
+
 async def handle_get_doc(request: web.Request):
     await require_auth(request)
-    content = TEX_FILE.read_text(encoding="utf-8") if TEX_FILE.exists() else ""
-    mtime = TEX_FILE.stat().st_mtime if TEX_FILE.exists() else 0
-    pages = 0
-    if not PDF_FILE.exists() and TEX_FILE.exists():
+    b = resolve_bundle(request.query.get("bundle") or "")
+    content = b["tex_path"].read_text(encoding="utf-8") if b["has_tex"] else ""
+    pages = b["pages"]
+    pdf_ts = b["pdf_ts"]
+    if not b["has_pdf"] and b["has_tex"]:
         async with compile_lock:
-            res = await asyncio.to_thread(run_latex_sync)
+            res = await asyncio.to_thread(run_latex_sync, b["id"])
             pages = res.get("pages", 0)
-    elif PDF_FILE.exists():
-        try:
-            info = subprocess.check_output(["pdfinfo", str(PDF_FILE)], text=True, timeout=5)
-            m = re.search(r"Pages:\s+(\d+)", info)
-            if m:
-                pages = int(m.group(1))
-        except Exception:
-            pass
+            pdf_ts = res.get("ts", pdf_ts)
     return web.json_response(
         {
             "ok": True,
-            "filename": TEX_FILE.name,
+            "bundle": b["id"],
+            "has_tex": b["has_tex"],
+            "has_pdf": b["pdf_path"].exists(),
+            "filename": b["tex_filename"] or b["pdf_filename"],
+            "pdf_filename": b["pdf_filename"],
             "content": content,
-            "mtime": mtime,
+            "mtime": b["mtime"],
             "pages": pages,
-            "pdf_ts": int(PDF_FILE.stat().st_mtime * 1000) if PDF_FILE.exists() else 0,
+            "pdf_ts": pdf_ts,
             "compiler": LATEX_COMPILER,
             "overleaf_configured": bool(os.environ.get("OVERLEAF_PROJECT_ID")),
         }
@@ -1271,32 +1457,39 @@ async def handle_get_doc(request: web.Request):
 async def handle_save_compile(request: web.Request):
     await require_auth(request)
     data = await request.json()
+    bundle_id = data.get("bundle") or ""
     content = data.get("content", "")
     if not content or "\\documentclass" not in content:
         return web.json_response({"error": "Invalid LaTeX document (missing \\documentclass)"}, status=400)
-    save_tex_atomic(content)
+    save_tex_atomic(content, bundle_id)
     async with compile_lock:
-        res = await asyncio.to_thread(run_latex_sync)
+        res = await asyncio.to_thread(run_latex_sync, bundle_id)
     return web.json_response(res)
 
 
 async def handle_get_pdf(request: web.Request):
     await require_auth(request)
-    if not PDF_FILE.exists():
+    b = resolve_bundle(request.query.get("bundle") or "")
+    if not b["has_pdf"]:
         raise web.HTTPNotFound(text="PDF not found")
-    resp = web.FileResponse(PDF_FILE)
+    resp = web.FileResponse(b["pdf_path"])
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     resp.headers["Pragma"] = "no-cache"
     resp.headers["Expires"] = "0"
     if request.query.get("download") == "1":
-        resp.headers["Content-Disposition"] = f'attachment; filename="{PDF_FILE.name}"'
+        utf8_name = urllib.parse.quote(b["pdf_filename"])
+        resp.headers["Content-Disposition"] = f"attachment; filename=\"document.pdf\"; filename*=UTF-8''{utf8_name}"
     return resp
 
 
 async def handle_download_tex(request: web.Request):
     await require_auth(request)
-    resp = web.FileResponse(TEX_FILE)
-    resp.headers["Content-Disposition"] = f'attachment; filename="{TEX_FILE.name}"'
+    b = resolve_bundle(request.query.get("bundle") or "")
+    if not b["has_tex"]:
+        raise web.HTTPNotFound(text="TeX source not found for this bundle")
+    resp = web.FileResponse(b["tex_path"])
+    utf8_name = urllib.parse.quote(b["tex_filename"])
+    resp.headers["Content-Disposition"] = f"attachment; filename=\"document.tex\"; filename*=UTF-8''{utf8_name}"
     return resp
 
 
@@ -1304,15 +1497,25 @@ async def handle_sync_overleaf(request: web.Request):
     await require_auth(request)
     if not SYNC_OVERLEAF_SCRIPT.exists():
         return web.json_response({"error": "Sync script not found"}, status=404)
+    bundle_id = request.query.get("bundle") or ""
+    if not bundle_id:
+        try:
+            body = await request.json()
+            bundle_id = (body or {}).get("bundle") or ""
+        except Exception:
+            pass
+    b = resolve_bundle(bundle_id)
+    if not b["has_tex"]:
+        return web.json_response({"error": "This bundle has no .tex source to sync"}, status=400)
     p = await asyncio.to_thread(
         subprocess.run,
-        ["python3", str(SYNC_OVERLEAF_SCRIPT), str(TEX_FILE)],
+        ["python3", str(SYNC_OVERLEAF_SCRIPT), str(b["tex_path"])],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         timeout=60,
     )
-    return web.json_response({"ok": p.returncode == 0, "output": p.stdout.strip()})
+    return web.json_response({"ok": p.returncode == 0, "bundle": b["id"], "output": p.stdout.strip()})
 
 
 async def handle_get_proxy(request: web.Request):
@@ -1503,28 +1706,45 @@ async def handle_ws(request: web.Request):
                     history_store.mark_edits_applied(sid, msg_id, data.get("editIds") or [])
 
             elif action == "pull_disk":
-                if not TEX_FILE.exists():
-                    await safe_ws_send(ws, {"type": "error", "message": f"File not found: {TEX_FILE.name}"})
+                bundle_id = data.get("bundle") or ""
+                try:
+                    b = resolve_bundle(bundle_id)
+                except web.HTTPNotFound:
+                    await safe_ws_send(ws, {"type": "error", "message": "Bundle not found on disk"})
+                    continue
+                if not b["has_tex"]:
+                    await safe_ws_send(ws, {"type": "error", "message": "Selected bundle has no .tex source"})
                 else:
                     await safe_ws_send(
-                        ws, {"type": "disk_content", "content": TEX_FILE.read_text(encoding="utf-8"), "filename": TEX_FILE.name}
+                        ws,
+                        {
+                            "type": "disk_content",
+                            "bundle": b["id"],
+                            "content": b["tex_path"].read_text(encoding="utf-8"),
+                            "filename": b["tex_filename"],
+                        },
                     )
 
             elif action == "sync_disk":
+                bundle_id = data.get("bundle") or ""
                 content = data.get("content", "")
                 compile_pdf = bool(data.get("compile_pdf", True))
                 if not content or "\\documentclass" not in content:
                     await safe_ws_send(ws, {"type": "error", "message": "Invalid LaTeX content"})
                     continue
-                save_tex_atomic(content)
+                b = resolve_bundle(bundle_id)
+                save_tex_atomic(content, b["id"])
                 if compile_pdf:
-                    threading.Thread(target=run_latex_sync, daemon=True).start()
+                    threading.Thread(target=run_latex_sync, args=(b["id"],), daemon=True).start()
                 await safe_ws_send(
-                    ws, {"type": "sync_ok", "bytes": len(content.encode("utf-8")), "filename": TEX_FILE.name}
+                    ws,
+                    {"type": "sync_ok", "bundle": b["id"], "bytes": len(content.encode("utf-8")), "filename": b["tex_filename"]},
                 )
 
             elif action == "prompt":
                 instruction = (data.get("instruction") or "").strip()
+                bundle_id = (data.get("bundle") or "").strip() or DEFAULT_BUNDLE_ID
+                bundle_pages = data.get("pages")
                 doc = data.get("document") or ""
                 selection = data.get("selection") or ""
                 sel_from = data.get("selection_from")
@@ -1536,18 +1756,20 @@ async def handle_ws(request: web.Request):
                     continue
 
                 sel_block = f"\n\n[User-selected LaTeX snippet (focus edits here)]:\n```latex\n{selection}\n```" if selection.strip() else ""
+                pages_hint = f"{bundle_pages} page(s)" if bundle_pages else "current page budget"
                 prompt_text = (
                     "You are a professional LaTeX editing Copilot connected to the user's local Overleaf/Studio editor via official ACP v1.\n"
+                    f"Active bundle: `{bundle_id}.tex` (target layout: {pages_hint}).\n"
                     "Rules:\n"
                     "1. You may use read-only workspace tools if needed to verify facts, but DO NOT directly overwrite the target .tex file on disk — return all edits via the JSON `edits` array below so the editor animates and applies them cleanly.\n"
-                    "2. Keep all facts, numbers, and LaTeX syntax 100% valid (escape % as \\%, preserve existing macros and page budget).\n"
+                    f"2. Keep all facts, numbers, and LaTeX syntax 100% valid (escape % as \\%, preserve existing macros and {pages_hint}).\n"
                     "3. Respond in the same language as the user's instruction, with ONLY a single valid JSON object:\n"
                     '{"reply": "Concise explanation of your changes or feedback", "edits": [{"target": "Exact contiguous substring from the source document (unique match)", "replacement": "Replacement LaTeX text", "reason": "Brief reason"}]}\n'
                     "4. If the user only asks a question/review without requesting edits, return `edits: []`.\n"
                     "5. Every `target` must match the source document verbatim (exact backslashes, spaces, punctuation).\n\n"
                     f"[User instruction]: {instruction}"
                     f"{sel_block}\n\n"
-                    f"[Current full LaTeX document]:\n```latex\n{doc}\n```"
+                    f"[Current full LaTeX document ({bundle_id}.tex)]:\n```latex\n{doc}\n```"
                 )
 
                 async def _run_prompt_turn(
@@ -1640,26 +1862,32 @@ async def handle_ws(request: web.Request):
 
 
 async def disk_watcher_task(app):
-    global last_known_mtime
     while True:
         await asyncio.sleep(2.0)
         try:
-            if not TEX_FILE.exists():
-                continue
-            cur_mtime = TEX_FILE.stat().st_mtime
-            if cur_mtime > last_known_mtime + 0.01:
-                last_known_mtime = cur_mtime
-                content = TEX_FILE.read_text(encoding="utf-8")
-                for ws in list(ACTIVE_WS):
-                    await safe_ws_send(
-                        ws,
-                        {
-                            "type": "disk_updated",
-                            "content": content,
-                            "mtime": cur_mtime,
-                            "pdf_ts": int(time.time() * 1000),
-                        },
-                    )
+            for b in list_bundles():
+                if not b["has_tex"]:
+                    continue
+                bid = b["id"]
+                cur_mtime = b["tex_path"].stat().st_mtime
+                prev = last_known_mtimes.get(bid, 0.0)
+                if prev == 0.0:
+                    last_known_mtimes[bid] = cur_mtime
+                    continue
+                if cur_mtime > prev + 0.01:
+                    last_known_mtimes[bid] = cur_mtime
+                    content = b["tex_path"].read_text(encoding="utf-8")
+                    for ws in list(ACTIVE_WS):
+                        await safe_ws_send(
+                            ws,
+                            {
+                                "type": "disk_updated",
+                                "bundle": bid,
+                                "content": content,
+                                "mtime": cur_mtime,
+                                "pdf_ts": int(time.time() * 1000),
+                            },
+                        )
         except asyncio.CancelledError:
             break
         except Exception:
@@ -1681,6 +1909,8 @@ def create_app():
     app.router.add_get("/api/auth", handle_auth_status)
     app.router.add_post("/api/login", handle_login)
     app.router.add_post("/api/logout", handle_logout)
+    app.router.add_get("/api/bundles", handle_list_bundles)
+    app.router.add_post("/api/bundles/duplicate", handle_duplicate_bundle)
     app.router.add_get("/api/doc", handle_get_doc)
     app.router.add_post("/api/compile", handle_save_compile)
     app.router.add_get("/api/pdf", handle_get_pdf)
@@ -1697,5 +1927,5 @@ def create_app():
 
 
 if __name__ == "__main__":
-    print(f"Overleaf ACP Copilot listening on http://{BIND_HOST}:{BIND_PORT} | ACP={' '.join(ACP_COMMAND)} | TEX={TEX_FILE}")
+    print(f"Overleaf ACP Copilot listening on http://{BIND_HOST}:{BIND_PORT} | ACP={' '.join(ACP_COMMAND)} | BUNDLES_DIR={BUNDLES_DIR}")
     web.run_app(create_app(), host=BIND_HOST, port=BIND_PORT)
